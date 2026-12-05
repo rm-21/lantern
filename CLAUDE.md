@@ -7,7 +7,7 @@ Working rules for AI agents in this repository. Kept short because it is read ev
 - **What Lantern is, every decision, and the build order:** [DESIGN.md](DESIGN.md). Read the parts
   your work touches before starting. Its decisions are settled; propose a change to it rather than
   working around it.
-- **Rules learned from reviews:** [GUARDRAILS.md](GUARDRAILS.md), once it exists.
+- **Rules learned from reviews:** [GUARDRAILS.md](GUARDRAILS.md).
 
 ## Process
 

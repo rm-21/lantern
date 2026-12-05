@@ -110,6 +110,8 @@ root: docs/learn                 # space paths are relative to this
 include: ["**/*.md", "assets/**"]
 exclude: ["scratch/**"]
 ```
+- `root`, `include` and `exclude` are optional: they default to `.`, `["**/*.md"]` and `[]`. `version` is
+  the integer 1. A project whose patterns match no file is an error, not a clean check.
 - A file's path under `root` is its path in the space: `docs/learn/fetching/rate-limits.md` →
   `orbit/fetching/rate-limits.md`. Files outside `root` can't be included.
 - Reserved names, refused for `name`: anything starting with `.` or `_`, `assets`, `tags`, `search`, `api`,
@@ -263,8 +265,9 @@ order: 3                         # optional, position in its folder
 ---
 ```
 The `id` keeps threads attached when a note is renamed or moved within its project. It is 10 random Crockford
-base32 characters (`^[0-9A-HJKMNP-TV-Z]{10}$`), unique **within its project**; a note's full key is
-`<project>/<id>`, so one project can never claim another's threads.
+base32 characters (the whole id matches `[0-9A-HJKMNP-TV-Z]{10}`), never all digits (YAML would read those as
+a number), unique **within its project**; a note's full key is `<project>/<id>`, so one project can never claim
+another's threads.
 
 **Files and URLs.**
 - One topic per file, lowercase and hyphenated. Subfolders are menu sections; an `index.md` introduces its
@@ -567,7 +570,8 @@ src/lantern/
   scaffold.py            init and new, with templates/
   publish.py             ownership, sync, commit, retry, unpublish; returns the notes it removed
   improve.py             feedback, reply, resolve, open threads on removed notes (uses forge, scratch, space)
-  check/                 the checker: tree (folder and overlay), frontmatter, links, files, html_islands, secrets
+  check/                 the checker: tree (folder and overlay), markdown (a small scanner), frontmatter, body,
+                         links, files, html_islands, script (island code), secrets; reads kit/manifest.json
   forge/                 base.py (calls, types, errors), github.py (everything GitHub)
   site/                  model.py (site model, ids.json write and load), zensical.py (render(model, out))
   service/               app.py (site + /api), threads.py (cache, limits, forge calls, daily backup),

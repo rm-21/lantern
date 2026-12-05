@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "island": {
+    "class": "lt-island",
+    "required_attributes": [
+      "id",
+      "data-title"
+    ]
+  },
+  "classes": [
+    "lt-island",
+    "lt-canvas"
+  ],
+  "html": {
+    "outside_islands": {
+      "details": [
+        "open"
+      ],
+      "summary": []
+    },
+    "global_attributes": [
+      "id",
+      "class",
+      "title",
+      "role",
+      "hidden",
+      "aria-*",
+      "data-*"
+    ],
+    "tags": {
+      "a": [
+        "href"
+      ],
+      "br": [],
+      "canvas": [
+        "width",
+        "height"
+      ],
+      "code": [],
+      "details": [
+        "open"
+      ],
+      "div": [],
+      "em": [],
+      "figcaption": [],
+      "figure": [],
+      "img": [
+        "src",
+        "alt",
+        "width",
+        "height"
+      ],
+      "li": [],
+      "noscript": [],
+      "ol": [],
+      "p": [],
+      "script": [
+        "type"
+      ],
+      "span": [],
+      "strong": [],
+      "summary": [],
+      "ul": []
+    },
+    "url_attributes": [
+      "href",
+      "src"
+    ]
+  },
+  "script": {
+    "type": "module",
+    "refused": [
+      {
+        "name": "fetch",
+        "kind": "network"
+      },
+      {
+        "name": "XMLHttpRequest",
+        "kind": "network"
+      },
+      {
+        "name": "WebSocket",
+        "kind": "network"
+      },
+      {
+        "name": "WebTransport",
+        "kind": "network"
+      },
+      {
+        "name": "EventSource",
+        "kind": "network"
+      },
+      {
+        "name": "RTCPeerConnection",
+        "kind": "network"
+      },
+      {
+        "name": "sendBeacon",
+        "kind": "network"
+      },
+      {
+        "name": "importScripts",
+        "kind": "network"
+      },
+      {
+        "name": "Worker",
+        "kind": "network"
+      },
+      {
+        "name": "SharedWorker",
+        "kind": "network"
+      },
+      {
+        "name": "serviceWorker",
+        "kind": "network"
+      },
+      {
+        "name": "localStorage",
+        "kind": "storage"
+      },
+      {
+        "name": "sessionStorage",
+        "kind": "storage"
+      },
+      {
+        "name": "indexedDB",
+        "kind": "storage"
+      },
+      {
+        "name": "cookie",
+        "kind": "storage"
+      },
+      {
+        "name": "cookieStore",
+        "kind": "storage"
+      },
+      {
+        "name": "caches",
+        "kind": "storage"
+      },
+      {
+        "name": "location",
+        "kind": "navigation"
+      },
+      {
+        "name": "opener",
+        "kind": "navigation"
+      },
+      {
+        "name": "postMessage",
+        "kind": "navigation"
+      },
+      {
+        "pattern": "(?<![\\w$.])open\\s*\\(|\\bwindow\\s*\\.\\s*open\\b",
+        "name": "open(...)",
+        "kind": "navigation"
+      },
+      {
+        "pattern": "\\bhistory\\s*\\.\\s*(?:pushState|replaceState|back|forward|go)\\b",
+        "name": "history navigation",
+        "kind": "navigation"
+      },
+      {
+        "pattern": "\\bnavigation\\s*\\.\\s*(?:navigate|back|forward|traverseTo|reload)\\b",
+        "name": "navigation API",
+        "kind": "navigation"
+      },
+      {
+        "name": "eval",
+        "kind": "dynamic code"
+      },
+      {
+        "name": "Function",
+        "kind": "dynamic code"
+      },
+      {
+        "name": "import",
+        "kind": "dynamic code"
+      },
+      {
+        "name": "constructor",
+        "kind": "dynamic code"
+      },
+      {
+        "pattern": "\\bset(?:Timeout|Interval)\\s*\\(\\s*\\\"",
+        "name": "setTimeout or setInterval with a string",
+        "kind": "dynamic code"
+      },
+      {
+        "pattern": "\\b(?:window|globalThis|self|top|parent|frames|document)\\s*\\[",
+        "name": "computed property access on a global, e.g. window[...]",
+        "kind": "dynamic code"
+      }
+    ],
+    "strings": "Patterns are matched against the whole script with comments removed and every string, template and regex literal written as an empty \"\"; a template's ${...} expressions stay code."
+  },
+  "data_blocks": {
+    "lantern-chart": {
+      "required": [
+        "type"
+      ],
+      "exactly_one_of": [
+        "data",
+        "file"
+      ],
+      "fields": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "line",
+            "bar",
+            "area",
+            "scatter"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "data": {
+          "type": "list"
+        },
+        "file": {
+          "type": "string"
+        },
+        "x": {
+          "type": "mapping"
+        },
+        "y": {
+          "type": "mapping"
+        }
+      }
+    }
+  },
+  "api": [
+    "lantern.island",
+    "lantern.slider",
+    "lantern.draw"
+  ]
+}
