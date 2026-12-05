@@ -1,5 +1,7 @@
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -116,3 +118,14 @@ def test_check_uses_the_scratch_clone_for_other_projects(project: Path, tmp_path
     _, out, _ = run(["check"], project)
     assert "can't check link" not in out
     assert "link to ../../moon/x.md" not in out
+
+
+def test_the_cli_runs_without_the_serve_extra() -> None:
+    """Each machine installs plain ``lantern``; only the service's image has ``lantern[serve]``."""
+    serve_extra = ["markdown_it", "nh3", "zensical"]
+    script = f"import sys\nsys.modules.update(dict.fromkeys({serve_extra}))\nsys.argv = ['lantern', '--help']\n"
+    script += "from lantern.cli import main_exit\nmain_exit()\n"
+    command = [sys.executable, "-c", script]
+    done = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - the test's own script
+    assert done.returncode == 0, done.stderr
+    assert "serve" in done.stdout

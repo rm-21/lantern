@@ -1,30 +1,36 @@
-"""The web service: the built site and ``/api/status``, with the build loop in a thread beside it (DESIGN.md §8).
+"""The web service: the built site, the threads API and ``/api/status``, with the build loop beside it (DESIGN.md §8).
 
 It uses the standard library's threaded HTTP server: one reader, on the tailnet, behind Caddy.
 Every response carries the security headers of :mod:`lantern.service.headers`. While the newest
 commit fails to build, every page shows a banner saying the site is behind, and why.
+
+The threads API takes JSON, and writes only from the site's own pages: each needs ``X-Lantern: 1``
+and the site's ``Origin``. Message text goes out as cleaned HTML (:mod:`lantern.service.render_md`).
 """
 
 import html
 import importlib.util
 import json
 import logging
+import math
 import mimetypes
 import re
 import signal
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, fields
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import version
 from pathlib import Path
 from types import FrameType
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from lantern import auth, git_repo
 from lantern.check import load_manifest
-from lantern.service import build_loop
+from lantern.forge.base import Message, Thread
+from lantern.service import build_loop, threads
 from lantern.service.headers import SECURITY_HEADERS
 
 HOST = "127.0.0.1"
@@ -33,12 +39,31 @@ DATA_DIR = Path("/data")
 REPO_URL_ENV = "LANTERN_REPO_URL"
 API_PREFIX = "/api/"
 STATUS_PATH = f"{API_PREFIX}status"
+THREADS_PATH = f"{API_PREFIX}threads"
+WRITE_HEADER = "X-Lantern"
+"""The header every write carries; a page of another site can't send it without asking first."""
+WRITE_HEADER_VALUE = "1"
+REQUEST_BYTES = 16 * 1024
+"""The largest request body the API reads."""
+READ_SECONDS = 10.0
+"""How long a read from a client may wait: one that stops sending, or stays idle, is let go."""
+JSON = "application/json"
 INDEX_FILE = "index.html"
 NOT_FOUND_FILE = "404.html"
 
 _TEXT_TYPES = re.compile(r"text/.*|application/(json|javascript|xml)|image/svg\+xml")
 """Content types sent with ``charset=utf-8``."""
 _BODY_TAG = re.compile(rb"<body(?![\w-])[^>]*>", re.IGNORECASE)
+_THREAD_WRITE = re.compile(rf"{THREADS_PATH}/([1-9][0-9]{{0,9}})/(messages|close)")
+"""A write to one thread: its number, then what to do."""
+_ERROR_STATUS: dict[type[threads.ThreadsError], HTTPStatus] = {
+    threads.InvalidRequestError: HTTPStatus.BAD_REQUEST,
+    threads.NoSuchNoteError: HTTPStatus.NOT_FOUND,
+    threads.NoSuchThreadError: HTTPStatus.NOT_FOUND,
+    threads.TooManyWritesError: HTTPStatus.TOO_MANY_REQUESTS,
+    threads.UnavailableError: HTTPStatus.SERVICE_UNAVAILABLE,
+}
+"""The answer each kind of threads error gets; a test checks that every kind has one."""
 
 _log = logging.getLogger(__name__)
 
@@ -47,12 +72,13 @@ class ServiceError(Exception):
     """The service can't start; the message says what to fix."""
 
 
-def status_document(status: build_loop.Status, now: datetime) -> dict[str, object]:
+def status_document(status: build_loop.Status, now: datetime, health: threads.Health | None) -> dict[str, object]:
     """The ``/api/status`` document (DESIGN.md §8.1); fields are only ever added.
 
     Args:
         status: What the build loop knows.
         now: The time, for judging staleness.
+        health: What the threads know; None when the service has no threads.
 
     Returns:
         The document, ready for JSON.
@@ -65,7 +91,43 @@ def status_document(status: build_loop.Status, now: datetime) -> dict[str, objec
         "ok": status.ok,
         "stale": status.stale(now),
         "error": status.error,
+        "threads_ok": health is not None and health.ok,
+        "token_expires_at": None if health is None else _time(health.token_expires_at),
+        "token_expires_soon": health is not None and health.token_expires_soon,
     }
+
+
+def thread_document(thread: Thread) -> dict[str, object]:
+    """A thread as the API sends it: the passage it is about, how it was closed, and its messages as HTML.
+
+    Args:
+        thread: The thread.
+
+    Returns:
+        The document, ready for JSON.
+    """
+    return {
+        "number": thread.number,
+        **asdict(thread.meta),
+        "open": thread.open,
+        "closure": None if thread.closure is None else asdict(thread.closure),
+        "messages": [message_document(message) for message in thread.messages],
+    }
+
+
+def message_document(message: Message) -> dict[str, object]:
+    """A message as the API sends it, its text rendered to safe HTML.
+
+    Args:
+        message: The message.
+
+    Returns:
+        The document, ready for JSON.
+    """
+    # render_md needs the serve extra; importing it here keeps the CLI, which imports this module, working without it
+    from lantern.service.render_md import message_html
+
+    return {"author": message.author, "html": message_html(message.body), "created_at": _time(message.created_at)}
 
 
 def _time(when: datetime | None) -> str | None:
@@ -75,21 +137,44 @@ def _time(when: datetime | None) -> str | None:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], builder: build_loop.Builder) -> None:
+    def __init__(
+        self, address: tuple[str, int], builder: build_loop.Builder, api: threads.Threads | None, origin: str | None
+    ) -> None:
         super().__init__(address, _Handler)
         self.builder = builder
+        self.threads = api
+        self.origin = origin
+
+
+class _ApiError(Exception):
+    """A request the API refuses before it reaches the threads."""
+
+    def __init__(self, code: HTTPStatus, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "lantern"
     sys_version = ""
     protocol_version = "HTTP/1.1"
+    timeout = READ_SECONDS
 
     def do_GET(self) -> None:
         self._respond(send_body=True)
 
     def do_HEAD(self) -> None:
         self._respond(send_body=False)
+
+    def do_POST(self) -> None:
+        self.close_connection = True  # one write per connection: a refused write's body is never read
+        server = self._server()
+        url = urlsplit(self.path)
+        write = _THREAD_WRITE.fullmatch(url.path)
+        if url.path != THREADS_PATH and write is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"no such API: {url.path}"}, send_body=True)
+            return
+        self._answer(lambda api: self._write(api, server.origin, write), send_body=True)
 
     def end_headers(self) -> None:
         for name, value in SECURITY_HEADERS.items():
@@ -99,19 +184,25 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         _log.info("%s %s", self.address_string(), format % args)
 
-    def _respond(self, *, send_body: bool) -> None:
+    def _server(self) -> _Server:
         if not isinstance(self.server, _Server):
             raise TypeError("the handler serves only the server make_server makes")
-        builder = self.server.builder
+        return self.server
+
+    def _respond(self, *, send_body: bool) -> None:
+        server = self._server()
+        builder = server.builder
         status = builder.status()
         url = urlsplit(self.path)
         if url.path == STATUS_PATH:
-            document = status_document(status, builder.now())
-            self._send(HTTPStatus.OK, "application/json", json.dumps(document).encode(), send_body=send_body)
+            health = None if server.threads is None else server.threads.health()
+            self._send_json(HTTPStatus.OK, status_document(status, builder.now(), health), send_body=send_body)
+            return
+        if url.path == THREADS_PATH:
+            self._answer(lambda api: _note_threads(api, url.query), send_body=send_body)
             return
         if url.path.startswith(API_PREFIX):
-            body = json.dumps({"error": f"no such API: {url.path}"}).encode()
-            self._send(HTTPStatus.NOT_FOUND, "application/json", body, send_body=send_body)
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"no such API: {url.path}"}, send_body=send_body)
             return
         site = builder.site()
         if site is None:
@@ -136,15 +227,115 @@ class _Handler(BaseHTTPRequestHandler):
         kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self._send(HTTPStatus.OK, kind, _with_banner(target.read_bytes(), kind, status), send_body=send_body)
 
-    def _send(self, code: HTTPStatus, kind: str, body: bytes, *, send_body: bool, location: str | None = None) -> None:
+    def _answer(self, call: Callable[[threads.Threads], dict[str, object]], *, send_body: bool) -> None:
+        """Answer an API request with what ``call`` returns, or with the error that stopped it."""
+        api = self._server().threads
+        retry_at = None
+        try:
+            if api is None:
+                raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "threads are unavailable: this service has no forge")
+            document = call(api)
+        except _ApiError as problem:
+            code, message = problem.code, str(problem)
+        except threads.ThreadsError as problem:
+            code = next(status for kind, status in _ERROR_STATUS.items() if isinstance(problem, kind))
+            message, retry_at = str(problem), problem.retry_at
+        except Exception:  # a request must get an answer, whatever went wrong
+            _log.exception("unexpected error answering %s %s", self.command, urlsplit(self.path).path)
+            code, message = HTTPStatus.INTERNAL_SERVER_ERROR, "the service failed: see its log"
+        else:
+            # outside the try: a client that has gone isn't a failure to answer
+            self._send_json(HTTPStatus.OK, document, send_body=send_body)
+            return
+        wait = (
+            None if retry_at is None else max(1, math.ceil((retry_at - self._server().builder.now()).total_seconds()))
+        )
+        self._send_json(code, {"error": message}, send_body=send_body, retry_after=wait)
+
+    def _write(self, api: threads.Threads, origin: str | None, write: re.Match[str] | None) -> dict[str, object]:
+        """Check that a write comes from the site's own page, read its JSON, and do it."""
+        if self.headers.get(WRITE_HEADER) != WRITE_HEADER_VALUE:
+            raise _ApiError(HTTPStatus.FORBIDDEN, f"a write needs the header {WRITE_HEADER}: {WRITE_HEADER_VALUE}")
+        if origin is None or self.headers.get("Origin") != origin:
+            raise _ApiError(HTTPStatus.FORBIDDEN, "writes are taken only from the site's own pages")
+        document = self._read_json()
+        if write is None:
+            new = threads.NewThread(**{field.name: _text(document, field.name) for field in fields(threads.NewThread)})
+            return thread_document(api.create(new))
+        number = int(write[1])
+        if write[2] == "messages":
+            return message_document(api.add_message(number, _text(document, "body")))
+        return thread_document(api.close(number))
+
+    def _read_json(self) -> dict[str, object]:
+        """The request's body: a JSON object of at most ``REQUEST_BYTES``."""
+        kind = (self.headers.get("Content-Type") or "").partition(";")[0].strip().lower()
+        if kind != JSON:
+            raise _ApiError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"send the request as {JSON}")
+        length = self.headers.get("Content-Length")
+        if length is None or not (length.isascii() and length.isdigit()) or self.headers.get("Transfer-Encoding"):
+            raise _ApiError(HTTPStatus.LENGTH_REQUIRED, "send the request with its Content-Length")
+        if len(length) > len(str(REQUEST_BYTES)) or int(length) > REQUEST_BYTES:
+            raise _ApiError(HTTPStatus.CONTENT_TOO_LARGE, f"the request is over {REQUEST_BYTES // 1024} KB")
+        try:
+            document = json.loads(self.rfile.read(int(length)))
+        except TimeoutError:
+            raise _ApiError(HTTPStatus.REQUEST_TIMEOUT, "the request's body stopped arriving: send it whole") from None
+        except ValueError:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "the request isn't JSON") from None
+        if not isinstance(document, dict):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "the request must be a JSON object")
+        return document
+
+    def _send_json(
+        self, code: HTTPStatus, document: Mapping[str, object], *, send_body: bool, retry_after: int | None = None
+    ) -> None:
+        self._send(code, JSON, json.dumps(document).encode(), send_body=send_body, retry_after=retry_after)
+
+    def _send(
+        self,
+        code: HTTPStatus,
+        kind: str,
+        body: bytes,
+        *,
+        send_body: bool,
+        location: str | None = None,
+        retry_after: int | None = None,
+    ) -> None:
         self.send_response(code)
         self.send_header("Content-Type", f"{kind}; charset=utf-8" if _TEXT_TYPES.fullmatch(kind) else kind)
         self.send_header("Content-Length", str(len(body)))
         if location is not None:
             self.send_header("Location", location)
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         if send_body:
             self.wfile.write(body)
+
+
+def _note_threads(api: threads.Threads, query: str) -> dict[str, object]:
+    """``GET /api/threads?note=<project>/<id>``: the note's threads, open and closed."""
+    notes = parse_qs(query).get("note", [])
+    if len(notes) != 1:
+        raise _ApiError(HTTPStatus.BAD_REQUEST, "name one note: ?note=<project>/<id>")
+    return {"threads": [thread_document(thread) for thread in api.for_note(notes[0])]}
+
+
+def _text(document: Mapping[str, object], name: str) -> str:
+    """A text field of a request; refused when missing or not text."""
+    value = document.get(name)
+    if not isinstance(value, str):
+        raise _ApiError(HTTPStatus.BAD_REQUEST, f"the request needs {name}, as text")
+    try:
+        value.encode()
+    except UnicodeEncodeError:  # JSON can spell half of a pair, which no text holds
+        raise _ApiError(
+            HTTPStatus.BAD_REQUEST, f"the request's {name} isn't valid text: it holds a lone surrogate"
+        ) from None
+    return value
 
 
 def _parts(path: str) -> list[str] | None:
@@ -178,18 +369,27 @@ def _placeholder(status: build_loop.Status) -> bytes:
     return f"<!DOCTYPE html>\n<title>Lantern</title>\n<h1>Lantern</h1>\n{message}\n".encode()
 
 
-def make_server(builder: build_loop.Builder, host: str, port: int) -> ThreadingHTTPServer:
+def make_server(
+    builder: build_loop.Builder,
+    host: str,
+    port: int,
+    *,
+    api: threads.Threads | None = None,
+    origin: str | None = None,
+) -> ThreadingHTTPServer:
     """Make the HTTP server; it starts serving when ``serve_forever`` is called.
 
     Args:
         builder: The build loop whose site and status it serves.
         host: The address to listen on.
         port: The port; 0 picks a free one.
+        api: The threads the API serves; without them, it answers that threads are unavailable.
+        origin: The site's origin (``https://host``), the only one writes are taken from.
 
     Returns:
         The server, already listening.
     """
-    return _Server((host, port), builder)
+    return _Server((host, port), builder, api, origin)
 
 
 def serve(*, data: Path, host: str, port: int, env: Mapping[str, str]) -> None:

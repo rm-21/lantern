@@ -372,3 +372,71 @@ def test_weeks_of_failed_fetches_keep_the_wait_at_its_longest(
     for _ in range(2000):  # 2000 failures at the longest wait is about six weeks
         assert builder.poll() <= build_loop.MAX_BACKOFF_SECONDS
     assert builder.poll() == build_loop.MAX_BACKOFF_SECONDS
+
+
+def test_the_served_build_gives_the_threads_its_commit_and_note_index(
+    tmp_path: Path, remote: Path, render: FakeRender, clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    builder = service_builder(tmp_path, str(remote), render, clock)
+    assert builder.served() is None
+    assert "can't be read" not in caplog.text  # no build yet is no damage
+    push_from_elsewhere(remote, tmp_path, good_space())
+    builder.poll()
+    served = builder.served()
+    assert served is not None
+    assert served.commit == head_of(remote)
+    assert served.notes["orbit/01JF3K8V2M"].page == "orbit/a"
+    (builder.data / build_loop.CURRENT / build_loop.NOTE_INDEX).unlink()
+    assert builder.served() == served  # read once per build, not per request
+    push_from_elsewhere(remote, tmp_path, {"orbit/b.md": note(note_id="01JF3K8V2N", title="B")})
+    builder.poll()
+    again = builder.served()
+    assert again is not None
+    assert again.commit == head_of(remote) != served.commit
+    assert set(again.notes) == {"orbit/01JF3K8V2M", "orbit/01JF3K8V2N"}
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (build_loop.NOTE_INDEX, None),
+        (build_loop.NOTE_INDEX, b'{"orbit/01JF3K8V2M": []}'),
+        (build_loop.NOTE_INDEX, b"[]"),
+        (build_loop.NOTE_INDEX, b"{not json"),
+        (build_loop.NOTE_INDEX, b"\xff\xfe"),
+        (build_loop.BUILD_FILE, None),
+        (build_loop.BUILD_FILE, b"{not json"),
+        (build_loop.BUILD_FILE, b"{}"),
+        (build_loop.BUILD_FILE, b'{"commit": "c0ffee", "built_at": "not a time"}'),
+    ],
+    ids=[
+        "no index",
+        "bad index",
+        "index not an object",
+        "index not json",
+        "index not utf-8",
+        "no record",
+        "record not json",
+        "record without its fields",
+        "record with a bad time",
+    ],
+)
+def test_a_served_build_that_cant_be_read_gives_the_threads_nothing(
+    tmp_path: Path,
+    remote: Path,
+    render: FakeRender,
+    clock: Clock,
+    name: str,
+    content: bytes | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    push_from_elsewhere(remote, tmp_path, good_space())
+    builder = service_builder(tmp_path, str(remote), render, clock)
+    builder.poll()
+    damaged = builder.data / build_loop.CURRENT / name
+    if content is None:
+        damaged.unlink()
+    else:
+        damaged.write_bytes(content)
+    assert builder.served() is None
+    assert "threads wait for the next build" in caplog.text

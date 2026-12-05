@@ -8,8 +8,10 @@ short; sharpen a rule rather than adding a second one.
   on the cases it was written to catch.
 - Every behaviour that DESIGN.md or a docstring states has a test that fails without it, and so does
   each branch of it (the empty, one and many cases, with and without each optional part, and each
-  `except` clause) and every rule written as a table: test every entry, and the near names it must let
-  through. Prove each new test by breaking the code it covers (delete the branch, empty the table) and
+  `except` clause), each clause of a compound condition on its own, each state of a flag, each entry
+  point that shares a rule, and every rule written as a table: test every entry, and the near names it
+  must let through. A test that something did not happen sends an input that would otherwise have made
+  it happen. Prove each new test by breaking the code it covers (delete the branch, empty the table) and
   watching it fail; a test that also passes by another path proves nothing.
 - In regexes, `$` accepts a trailing newline, so validate with `fullmatch`; `\b` treats `-` as a
   boundary, so put `(?<![\w-])` and `(?![\w-])` around names that can hold hyphens.
@@ -19,15 +21,22 @@ short; sharpen a rule rather than adding a second one.
   templates or config, even within one module) comes from one constant or function, and every caller
   moves onto it; when one member of a family has a constant, give its siblings theirs too. A closed
   set of kinds is declared once (a type's fields or one table); every other list, order or lookup of
-  it is derived from that declaration, never typed out again.
+  it is derived from that declaration, never typed out again; a lookup by kind matches subclasses
+  (`isinstance`), and a test walks every member against the table.
 - Code reading data that passed a validator assumes only what the validator checks: read its rules
   before relying on uniqueness, reserved names or a normal form.
 - Reading a file or parsing text that a person or another machine wrote catches everything the read
   and the parse can raise (OS errors, bad encoding, and a library's errors beyond its documented base
-  class) and says which file to fix; never a traceback. When a function's errors change, recheck
-  every caller, including those that pass it text they built themselves.
+  class) and every shape the data can take (a list where an object was expected), and says which file
+  to fix; never a traceback. A value from a request is checked for type, valid Unicode and size before
+  any conversion that can fail on it. When a function's errors change, recheck every caller,
+  including those that pass it text they built themselves.
 - A doc that lists a command's cases (what it does, skips or refuses) is updated from the code's
   branches whenever a branch is added: grep the docs for the list, don't rely on memory.
 - A background loop (a poller, a worker thread) survives anything one pass can raise: guard the whole
   pass, every stage alike, logging a traceback for the unexpected, and keep every value it carries
   from pass to pass bounded (cap a retry counter, not only the wait computed from it).
+- Work that must follow an operation whatever happens (cleanup, making a cache due, clearing a status
+  flag) goes in a `finally` or on every exit path, so a failure in any step still does it.
+- After a rename, search code, tests, comments and docs for the old name and the words it implied, and
+  update them in the same change.

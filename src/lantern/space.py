@@ -225,6 +225,11 @@ def note_key(project: str, note_id: str) -> str:
     return f"{project}/{note_id}"
 
 
+def key_project(key: str) -> str:
+    """The project of a note's full key (:func:`note_key`)."""
+    return key.partition("/")[0]
+
+
 def url_of(path: PurePosixPath) -> str:
     """The URL of a note; an ``index.md`` takes its folder's URL (the top-level one, ``/``).
 

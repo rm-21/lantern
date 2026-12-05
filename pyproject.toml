@@ -13,6 +13,8 @@ lantern = "lantern.cli:main_exit"
 
 [project.optional-dependencies]
 serve = [
+    "markdown-it-py>=4.3.0",
+    "nh3>=0.3.8",
     "zensical==0.1.5",
 ]
 

@@ -26,6 +26,11 @@ class AuthError(Exception):
     """The token is missing, expired or refused; the message says to run ``lantern auth``."""
 
 
+def service_token_fix() -> str:
+    """What fixes the service's token when GitHub refuses it: said the same wherever it is refused."""
+    return f"put a valid token in {SERVICE_TOKEN_FILE} or set {TOKEN_ENV}"
+
+
 def token_file() -> Path:
     """This machine's token file: ``~/.config/lantern/token``."""
     return settings.config_dir() / "token"
