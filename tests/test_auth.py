@@ -1,12 +1,14 @@
 """The token: where it comes from, how git gets it, and keeping it out of messages (DESIGN.md §10.1)."""
 
 import base64
+import io
+import logging
 import os
 import stat
 from pathlib import Path
 
 import pytest
-from helpers import git
+from helpers import clone_at, git
 
 from lantern import auth
 from lantern.git_repo import Clone, GitError
@@ -83,7 +85,29 @@ def test_the_token_stays_out_of_the_clone_and_its_errors(tmp_path: Path, remote:
     ],
 )
 def test_a_refused_token_is_an_auth_error(tmp_path: Path, remote: Path, said: str) -> None:
-    clone = Clone(tmp_path / "scratch", str(remote), None, os.environ)
+    clone = clone_at(tmp_path / "scratch", str(remote))
     clone.clone()
     with pytest.raises(auth.AuthError, match="run `lantern auth`"):
         clone.git("checkout", said)  # git repeats the name in its error, as a refusal reads
+
+
+def test_the_log_filter_removes_the_token_from_messages_and_tracebacks() -> None:
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(auth.RedactingFilter(TOKEN))
+    logger = logging.getLogger("test-redaction")
+    logger.addHandler(handler)
+    logger.propagate = False
+    try:
+        logger.warning("git said %s", TOKEN)
+        try:
+            raise ValueError(f"header {BASIC}")
+        except ValueError:
+            logger.exception("failed")
+    finally:
+        logger.removeHandler(handler)
+    written = stream.getvalue()
+    assert TOKEN not in written
+    assert BASIC not in written
+    assert written.count("<token>") == 2
+    assert "ValueError: header <token>" in written

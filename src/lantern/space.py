@@ -321,6 +321,31 @@ def read_space_format(text: str) -> int:
     return number
 
 
+def space_format_problem(top: Path) -> str | None:
+    """Say why this Lantern can't use a copy of the notes repo, judged by its ``.lantern/meta.yaml``.
+
+    Args:
+        top: The copy's top folder: a clone, or an exported commit.
+
+    Returns:
+        What is wrong and how to fix it, or None when this Lantern knows the space's format.
+    """
+    meta = top / META_FILE
+    try:
+        found = read_space_format(meta.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return f"the notes repo has no {META_FILE}: create it holding 'format: {SPACE_FORMAT}' (DESIGN.md §15.3)"
+    except UnicodeDecodeError:
+        return f"the notes repo's {META_FILE} isn't UTF-8 text: save it as UTF-8, holding 'format: {SPACE_FORMAT}'"
+    except OSError as problem:
+        return f"the notes repo's {META_FILE} can't be read ({problem.strerror}): make it a readable file"
+    except ValueError as problem:
+        return f"the notes repo's {META_FILE} {problem}"
+    if found > SPACE_FORMAT:
+        return f"the notes repo is in format {found}; this lantern knows up to {SPACE_FORMAT}: upgrade lantern"
+    return None
+
+
 # ── commit messages ──────────────────────────────────────────────────────────
 
 PROJECT_TRAILER = "Lantern-Project"

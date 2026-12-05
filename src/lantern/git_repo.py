@@ -1,6 +1,7 @@
 """Git: a clone of the notes repo, and what a project's own repo has committed (DESIGN.md §3, §11).
 
-:class:`Clone` clones, fetches, resets, commits and pushes the notes repo. Every command it runs gets
+:class:`Clone` clones, fetches, resets, commits and pushes the notes repo; for the site build it exports
+a commit and reads when each file last changed. Every command it runs gets
 the environment :func:`lantern.auth.git_env` makes, and every message it raises has the token
 removed. The functions at the end only read a project's repo, with no token.
 """
@@ -8,12 +9,16 @@ removed. The functions at the end only read a project's repo, with no token.
 import dataclasses
 import re
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from lantern import auth
 
+GIT_LIMIT_SECONDS = 10 * 60.0
+"""How long one git command may run before it is stopped: a remote that stalls never hangs lantern."""
 BRANCH = "main"
 REMOTE = "origin"
 MIN_GIT = (2, 31)
@@ -24,6 +29,13 @@ _REFUSED = re.compile(
     r"|Permission to \S+ denied|Write access to repository not granted|Invalid username or token"
 )
 """What git says when GitHub refuses the token, or none was given."""
+
+_UNSAFE_MODES = {"120000": "a symbolic link", "160000": "a submodule"}
+"""Tree entries an export refuses, by their mode in ``git ls-files --stage``."""
+_PLAIN_CHECKOUT = "* -text -eol -crlf -ident -filter -working-tree-encoding\n"
+"""Attributes that override the commit's own ``.gitattributes``, so an export writes the bytes committed."""
+_COMMIT_MARK = "\x01"
+"""Starts each commit's line in :meth:`Clone.file_dates`'s log, which no real file name holds."""
 
 _KIND_OF_STATUS = {"A": "added", "M": "changed", "D": "removed"}
 """The :class:`Changes` field for each status letter ``git diff --name-status`` prints; any other is a change."""
@@ -82,6 +94,14 @@ def check_git_version() -> None:
         raise GitError(f"{output.strip()} is too old: lantern needs git {_MIN_TEXT} or newer")
 
 
+def _command(args: tuple[str, ...]) -> str:
+    """The git command among its arguments, after any ``-c name=value`` settings."""
+    index = 0
+    while index < len(args) - 1 and args[index] == "-c":
+        index += 2
+    return args[index]
+
+
 class Clone:
     """One clone of the notes repo: its folder, its remote URL and the token for it."""
 
@@ -89,56 +109,84 @@ class Clone:
         """Describe the clone; nothing runs yet.
 
         Args:
-            path: The clone's folder, which may not exist yet.
+            path: The clone's folder, which may not exist yet; a relative one is taken from here.
             url: The notes repo's URL (or a local path, in tests).
             token: The token, or None.
             base_env: The environment git runs in, before the token is added.
         """
-        self.path = path
+        self.path = path.absolute()  # git runs in other folders, where a relative path means something else
         self.url = url
         self._token = token
         self._env = auth.git_env(token, base_env)
 
-    def git(self, *args: str, cwd: Path | None = None, input_text: str | None = None) -> str:
+    def git(
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        input_text: str | None = None,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> str:
         """Run a git command in the clone.
 
         Args:
             *args: The command and its arguments, after ``git``.
             cwd: Where to run it; the clone by default.
             input_text: What to send on standard input.
+            extra_env: Variables to add to the environment for this command.
 
         Returns:
             What git printed on standard output.
 
         Raises:
             AuthError: GitHub refused the token, or none was given.
-            GitError: Any other failure.
+            GitError: Any other failure, or the command ran over ``GIT_LIMIT_SECONDS``.
         """
-        result = subprocess.run(  # noqa: S603 - fixed git commands; no shell
-            ["git", *args],  # noqa: S607 - git from PATH, as the user runs it
-            cwd=cwd or self.path,
-            env=self._env,
-            input=input_text,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(  # noqa: S603 - fixed git commands; no shell
+                ["git", *args],  # noqa: S607 - git from PATH, as the user runs it
+                cwd=cwd or self.path,
+                env={**self._env, **(extra_env or {})},
+                input=input_text,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=GIT_LIMIT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise GitError(f"git {_command(args)} took over {GIT_LIMIT_SECONDS:.0f} s and was stopped") from None
         if result.returncode == 0:
             return result.stdout
         said = auth.redact(f"{result.stderr}{result.stdout}".strip(), self._token)
         if _REFUSED.search(said):
             raise auth.AuthError(f"GitHub refused the token, or there is none: run `lantern auth`\n{said}")
-        raise GitError(f"git {args[0]} failed: {said}")
+        raise GitError(f"git {_command(args)} failed: {said}")
 
     def clone(self) -> None:
         """Clone the repo's main branch into the folder, which must not exist."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.git("clone", "--quiet", "--branch", BRANCH, "--", self.url, str(self.path), cwd=self.path.parent)
 
-    def reset_to_remote(self) -> None:
-        """Fetch, then make the folder exactly the remote's main branch: no local commit or file left."""
+    def fetch(self) -> str:
+        """Fetch the remote, from the clone's URL.
+
+        Returns:
+            The id of the remote's main branch.
+        """
         self.git("remote", "set-url", REMOTE, self.url)
         self.git("fetch", "--quiet", "--prune", REMOTE)
+        return self.remote_head()
+
+    def remote_head(self) -> str:
+        """The id of the remote's main branch as last fetched.
+
+        Raises:
+            GitError: When the clone has never fetched it.
+        """
+        return self.git("rev-parse", "--verify", "--quiet", f"refs/remotes/{REMOTE}/{BRANCH}^{{commit}}").strip()
+
+    def reset_to_remote(self) -> None:
+        """Fetch, then make the folder exactly the remote's main branch: no local commit or file left."""
+        self.fetch()
         self.git("checkout", "--quiet", "--force", "-B", BRANCH, f"{REMOTE}/{BRANCH}")
         self.git("clean", "--quiet", "-ffdx")
 
@@ -182,6 +230,63 @@ class Clone:
             if "[rejected]" in str(problem):
                 raise PushRejectedError(str(problem)) from None
             raise
+
+    def export(self, commit: str, target: Path) -> None:
+        """Write the files of a commit into a folder, exactly as committed (DESIGN.md §10.5).
+
+        The commit's own ``.gitattributes`` is overridden, so no line ending, ``ident`` or filter
+        changes a byte; a symbolic link or a submodule refuses the whole export before anything is
+        written, and so does a path with ``..``, which ``git read-tree`` refuses itself.
+
+        Args:
+            commit: The commit's id.
+            target: A missing or empty folder.
+
+        Raises:
+            GitError: When the commit holds an entry that can't be exported safely, or git fails.
+        """
+        with tempfile.TemporaryDirectory() as index_dir:
+            index = {"GIT_INDEX_FILE": str(Path(index_dir) / "index")}
+            self.git("read-tree", commit, extra_env=index)
+            listed = self.git("ls-files", "--stage", "-z", extra_env=index)
+            for entry in filter(None, listed.split("\0")):
+                info, _, name = entry.partition("\t")
+                mode = info.split(" ", 1)[0]
+                if kind := _UNSAFE_MODES.get(mode):
+                    raise GitError(f"{name} is {kind}, which the site doesn't publish: remove it from the notes repo")
+            attributes = Path(self.git("rev-parse", "--absolute-git-dir").strip()) / "info" / "attributes"
+            attributes.parent.mkdir(parents=True, exist_ok=True)
+            attributes.write_text(_PLAIN_CHECKOUT, encoding="utf-8")
+            target.mkdir(parents=True, exist_ok=True)
+            self.git(
+                "-c",
+                "core.autocrlf=false",
+                "checkout-index",
+                "--all",
+                "--force",
+                f"--prefix={target.absolute()}/",
+                extra_env=index,
+            )
+
+    def file_dates(self, commit: str) -> dict[PurePosixPath, datetime]:
+        """When each file was last changed, as of a commit.
+
+        Args:
+            commit: The commit to look back from.
+
+        Returns:
+            Each file any commit touched, with its newest commit's time, in UTC. Files since
+            removed are included.
+        """
+        output = self.git("log", "-z", f"--format={_COMMIT_MARK}%ct", "--name-only", "--no-renames", commit, "--")
+        dates: dict[PurePosixPath, datetime] = {}
+        when = None
+        for token in output.split("\0"):
+            if token.startswith(_COMMIT_MARK):
+                when = datetime.fromtimestamp(int(token.removeprefix(_COMMIT_MARK)), UTC)
+            elif token and when is not None:
+                dates.setdefault(PurePosixPath(token.removeprefix("\n")), when)  # the first name follows a newline
+        return dates
 
 
 def _local(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:

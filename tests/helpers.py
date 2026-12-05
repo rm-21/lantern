@@ -1,13 +1,17 @@
 import json
+import os
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
 
-from lantern import space
+from lantern import git_repo, space
 from lantern.check import Finding, check, folder_tree, load_manifest
+from lantern.git_repo import Clone
+from lantern.service import build_loop
 
 NOTE_ID = "01JF3K8V2M"
 
@@ -95,6 +99,16 @@ def folder_tree_check(files: Files) -> list[Finding]:
         return check(tree, tree.paths(), load_manifest())
 
 
+def head_of(remote: Path) -> str:
+    """The commit the remote's main branch points at."""
+    return git(remote, "rev-parse", git_repo.BRANCH).strip()
+
+
+def clone_at(path: Path, url: str) -> Clone:
+    """A clone with no token, in this process's environment."""
+    return Clone(path, url, None, os.environ)
+
+
 def push_from_elsewhere(remote: Path, tmp_path: Path, files: Mapping[str, str | bytes | None]) -> None:
     """Push a commit from another clone, as the other machine would; a None content deletes the file."""
     other = tmp_path / "other-machine"
@@ -110,3 +124,29 @@ def push_from_elsewhere(remote: Path, tmp_path: Path, files: Mapping[str, str | 
     git(other, "add", "--all")
     git(other, "commit", "--quiet", "-m", "from the other machine")
     git(other, "push", "--quiet")
+
+
+SERVICE_START = datetime(2026, 12, 5, 9, tzinfo=UTC)
+"""When the service tests' clock starts."""
+
+
+def good_space() -> dict[str, str]:
+    """A space with one project and one note that builds."""
+    return {"orbit/.lantern.json": project_file("Orbit"), "orbit/a.md": note()}
+
+
+class Clock:
+    """A clock the test moves by hand, starting at ``SERVICE_START``."""
+
+    def __init__(self) -> None:
+        self.now = SERVICE_START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def service_builder(tmp_path: Path, url: str, render: build_loop.Renderer, clock: Clock) -> build_loop.Builder:
+    """A build loop with its data folder in ``tmp_path/data``, fetching ``url``."""
+    data = tmp_path / "data"
+    clone = clone_at(data / build_loop.REPO_DIR, url)
+    return build_loop.Builder(data, clone, load_manifest(), render=render, clock=clock)

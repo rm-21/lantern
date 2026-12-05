@@ -14,8 +14,10 @@ short; sharpen a rule rather than adding a second one.
 - In regexes, `$` accepts a trailing newline, so validate with `fullmatch`; `\b` treats `-` as a
   boundary, so put `(?<![\w-])` and `(?![\w-])` around names that can hold hyphens.
 - When a second module needs a helper, move it to the module that owns its concept; don't import it
-  from a sibling rule module or copy it. A name, path or URL used in more than one place (code,
-  templates or config) comes from one constant or function, and every caller moves onto it. A closed
+  from a sibling rule module or copy it. Tests too: a setup or helper a second test file needs moves
+  to `tests/helpers.py`, and the first file uses it from there. A name, path, title or URL used in more than one place (code,
+  templates or config, even within one module) comes from one constant or function, and every caller
+  moves onto it; when one member of a family has a constant, give its siblings theirs too. A closed
   set of kinds is declared once (a type's fields or one table); every other list, order or lookup of
   it is derived from that declaration, never typed out again.
 - Code reading data that passed a validator assumes only what the validator checks: read its rules
@@ -26,3 +28,6 @@ short; sharpen a rule rather than adding a second one.
   every caller, including those that pass it text they built themselves.
 - A doc that lists a command's cases (what it does, skips or refuses) is updated from the code's
   branches whenever a branch is added: grep the docs for the list, don't rely on memory.
+- A background loop (a poller, a worker thread) survives anything one pass can raise: guard the whole
+  pass, every stage alike, logging a traceback for the unexpected, and keep every value it carries
+  from pass to pass bounded (cap a retry counter, not only the wait computed from it).

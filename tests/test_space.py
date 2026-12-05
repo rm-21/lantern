@@ -172,6 +172,19 @@ def test_bad_space_format(text: str) -> None:
         space.read_space_format(text)
 
 
+def test_a_meta_file_that_cant_be_read_is_a_problem(tmp_path: Path) -> None:
+    (tmp_path / space.META_FILE).mkdir(parents=True)  # a folder where the file goes: a commit can't hold this
+    assert space.space_format_problem(tmp_path) == (
+        "the notes repo's .lantern/meta.yaml can't be read (Is a directory): make it a readable file"
+    )
+
+
+def test_a_space_in_a_known_format_has_no_problem(tmp_path: Path) -> None:
+    (tmp_path / space.META_DIR).mkdir()
+    (tmp_path / space.META_FILE).write_text(f"format: {space.SPACE_FORMAT}\n")
+    assert space.space_format_problem(tmp_path) is None
+
+
 def test_project_file_round_trips() -> None:
     info = space.ProjectInfo("7Q2MX9KD4T", "Orbit «é»", "Notes.")
     assert space.read_project_file(space.write_project_file(info)) == info

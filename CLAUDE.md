@@ -34,7 +34,8 @@ Working rules for AI agents in this repository. Kept short because it is read ev
 - Public modules, classes and functions have Google-style docstrings.
 - Dependencies point one way (DESIGN.md §11): `cli` and `service` use the rest; `check` and `site`
   read through `space` and never import each other; `check` has no network; only
-  `forge/github.py` talks to GitHub; nothing imports `cli` or `service`.
+  `forge/github.py` talks to GitHub; nothing imports `cli` or `service`, except `cli` importing
+  `service` to start it.
 - One home per concept: ids, paths, pages and heading slugs live in `space.py` and are used by both
   the checker and the renderer. Never re-implement one.
 - Error messages say exactly what to fix (file, line, rule, the fix).

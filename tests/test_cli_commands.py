@@ -1,4 +1,4 @@
-"""The commands beyond ``check``: setup, auth, init, new, publish and unpublish, run as a person would."""
+"""The commands beyond ``check``: setup, auth, init, new, publish, unpublish and serve, run as a person would."""
 
 import io
 import stat
@@ -228,3 +228,17 @@ def test_a_settings_file_that_cant_be_read_or_written_is_an_error(project: Path)
     finally:
         settings.settings_file().parent.chmod(0o700)
     assert (code, "can't be written" in err) == (Exit.ERROR, True)
+
+
+def test_serve_without_the_repo_url_says_to_set_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANTERN_REPO_URL", raising=False)
+    code, _, err = run(["serve", "--data", str(tmp_path)], tmp_path)
+    assert code == Exit.ERROR
+    assert err == "lantern: LANTERN_REPO_URL isn't set: set it to the notes repo's URL\n"
+
+
+@pytest.mark.parametrize("port", ["99999", "-1", "http"])
+def test_serve_refuses_a_port_that_isnt_one(tmp_path: Path, port: str) -> None:
+    code, _, err = run(["serve", "--port", port], tmp_path)
+    assert code == Exit.ERROR
+    assert "isn't a port: give a number from 0 to 65535" in err
