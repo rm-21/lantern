@@ -1,7 +1,7 @@
 # Lantern: design
 
 Status: design v6, 2026-12-05, after five review rounds (simplicity, completeness, accuracy, modularity,
-consistency). Nothing is built yet.
+consistency). Build steps 1 to 3 (§11) are built.
 
 Lantern is a reading space for learning notes. Projects write Markdown notes. `lantern publish` copies them
 into one shared repo, and a small service on the Legion builds them into one website. You read there, and
@@ -95,6 +95,8 @@ and git-ignored files. It proposes a `lantern.yaml` and prints what it would cha
 - add a fresh `id`;
 - take `title` from the first `# Heading` and remove that heading (the body has none, §6);
 - leave `summary` empty, so `check` fails until you or an agent write it.
+- leave a note alone, saying why, when its front matter is never closed, isn't valid YAML or isn't a YAML mapping, or the
+  file isn't UTF-8 text: fix it by hand.
 
 Nothing is written without `--write`. It never touches files outside `root`, refuses files with uncommitted
 changes, and commits nothing. Trim the list, then commit `lantern.yaml` and the notes in the project.
@@ -122,22 +124,23 @@ exclude: ["scratch/**"]
 ### 3.2 Writing
 `lantern new "Rate limits on the NSE APIs" [--dir fetching]` creates `rate-limits-on-the-nse-apis.md` under
 `root` (ASCII, at most 60 characters; `--file` to choose the name) from the template: front matter with a
-fresh `id`, plus the suggested sections. It refuses to overwrite a file. `lantern check` validates at any
-time.
+fresh `id`, plus the suggested sections. It refuses to overwrite a file or to write into `assets/`.
+`lantern check` validates at any time.
 
-### 3.3 Publishing: `lantern publish [-m "…"] [--dry-run]`
+### 3.3 Publishing: `lantern publish [-m "…"] [--dry-run] [--takeover]`
 1. **Check the project** alone (fast errors stop here).
 2. **Refresh the scratch clone** (`~/.cache/lantern/lantern-notes`): lock it, then make it exactly
    `origin/main`, cloning if missing. It's disposable, so any leftover state is simply thrown away. Refuse if
-   its `meta.yaml` format is newer than this CLI knows ("upgrade lantern").
+   its `meta.yaml` is missing or unreadable, or its format is newer than this CLI knows ("upgrade lantern").
 3. **Ownership:** `<name>/.lantern.json` must hold this `project_id`, or be absent. Otherwise refuse
    ("`<name>` belongs to another project").
 4. **Sync and check again:** make `<name>/` match the file list exactly (add, update, remove), write
    `.lantern.json`, and run the full checker on the clone, so links to other projects are checked against
    what's really there.
-5. **Report:** nothing changed → "nothing to publish", exit 0. Warn about open threads on notes this publish
-   removes ("2 open threads on removed notes: #12, #15"; they stay open; if GitHub can't be reached it says
-   "couldn't check threads" and carries on). `--dry-run` stops here.
+5. **Report:** nothing changed → "nothing to publish", exit 0. List what is added, changed and removed. Warn
+   about open threads on notes this publish removes ("2 open threads on removed notes: #12, #15"; they stay
+   open; if GitHub can't be reached it says "couldn't check threads" and carries on; from build step 7).
+   `--dry-run` stops here.
 6. **Commit and push.** If the other machine pushed first, go back to step 2 and redo it (the project is the
    source, so nothing is lost), up to 3 times. Never force-push. A failed push leaves nothing on GitHub
    (exit 1, or 3 for auth). On success, print the page URLs: live within about 2 minutes.
@@ -202,7 +205,8 @@ Lantern-Source: <project commit sha, or "uncommitted">
 
 ### 3.6 Edge cases
 - **Retiring a project:** `lantern unpublish --name <name>` removes its folder from the space, after the same
-  ownership check. Its threads stay and show as "note removed".
+  ownership check; a folder with no `.lantern.json` is refused, as no project owns it. Its threads stay
+  and show as "note removed".
 - **Renaming a project:** `unpublish` the old name, `publish` the new one. Threads on the old name stay as
   "note removed" (readable on GitHub and in the export); v1 doesn't move them.
 - **Taking over a folder** (for example after re-creating `lantern.yaml`): `lantern publish --takeover`.
@@ -239,11 +243,15 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 | `lantern resolve <n> [--note "…"]` | Close thread #n (§3.5) |
 | `lantern guide [section]` | Print the format guide, and its URL on the site |
 | `lantern auth` | Store or replace this machine's token (hidden prompt) |
+| `lantern setup [--repo URL] [--site URL]` | Show or set where this machine finds the notes repo and the site |
 
 - **Exit codes:** 0 ok, 1 error, 2 check failed, 3 auth (token missing, expired or refused: "run `lantern auth`").
 - **Who's speaking**, for replies: `--as <name>`, else `LANTERN_AGENT` (set in each agent tool's settings by
   dotfiles), else `you`.
 - **Token:** `~/.config/lantern/token` (or `LANTERN_TOKEN`); see Security (§10.1).
+- **Settings:** `~/.config/lantern/settings.yaml`, written by `lantern setup`: `repo` (the notes repo's URL,
+  which `publish` needs) and `site` (the site's address, for the page links `publish` prints). The repo and
+  site come from nothing else (no shell variable, no agent tool's settings), so it stays a self-contained tool.
 - **`--json`** output (`check`, `feedback`) carries `"v": 1`; agents parse it, so fields are only ever added.
   Times are UTC (RFC 3339).
 - **Searching published notes** needs no command: the scratch clone is plain files
@@ -569,12 +577,14 @@ src/lantern/
   config.py              lantern.yaml
   space.py               the notes repo's format: front matter, ids (format and generator), paths, pages and
                          heading slugs, folder layout, .lantern.json, meta.yaml, commit trailers
+  settings.py            this machine's settings.yaml (notes repo URL, site address); its config and cache folders
   auth.py                token from a given source (machine file, env, or the service's file); git
                          environment; redaction (also on the log handler)
-  git_repo.py            fetch, reset, export, with auth; takes a path and URL
+  git_repo.py            clone, fetch, reset, commit, push, with auth; takes a path and URL; reads a project's own repo
+                         (its commit, uncommitted and git-ignored files)
   scratch.py             the scratch clone: path, lock, make clean (used by publish, improve, and cli for check)
   scaffold.py            init and new, with templates/
-  publish.py             ownership, sync, commit, retry, unpublish; returns the notes it removed
+  publish.py             ownership, sync, commit, retry, unpublish; returns what it added, changed and removed
   improve.py             feedback, reply, resolve, open threads on removed notes (uses forge, scratch, space)
   notes_md.py            a small Markdown scanner for notes (fences, islands, headings, callouts, links,
                          inline HTML), with line numbers: used by the checker and the renderer
@@ -640,7 +650,7 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 - **Checker:** fixtures of good and bad notes for every rule, a corpus of real-looking secrets and of false
   positives, island-lint cases (including the bypass tricks it's meant to catch), link and anchor rewriting.
 - **Publish:** against a local bare repo: first publish, removals (with the open-thread warning), takeover,
-  two machines pushing at once, a crash mid-rebase, case-only renames, a newer `meta.yaml`, no network.
+  two machines pushing at once, a crash that leaves rebase or merge state behind, case-only renames, a newer `meta.yaml`, no network.
 - **Service:** a fake forge (limits, Origin rules, sanitizing, cache, typed errors), a fake `render` for the
   build loop (a bad commit keeps the old site and isn't retried), the same local bare repo for fetching, an
   export test with a hostile `.gitattributes` (`eol=crlf`, `crlf`, `ident`, `filter`) and a symlink, and an
@@ -700,7 +710,7 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 | `apps/lantern/setup.sh` | Folders (700); `token` mode (hidden prompt, written 600, then restarts the service); `check` mode. Same pattern as OrcaSlicer's |
 | `apps/caddy/Caddyfile` | `@lantern host lantern.<domain>` → `reverse_proxy lantern:8080` (Lantern's fixed port) |
 | `apps/caddy/compose.yaml`, `apps/compose.yaml`, `apps/up.sh` | Network, include, checks |
-| `install.sh tools` | `uv tool install git+https://github.com/<owner>/lantern@<commit>` (the same pin), then `lantern auth` if no token |
+| `install.sh tools` | `uv tool install git+https://github.com/<owner>/lantern@<commit>` (the same pin), `lantern setup --repo … --site …`, then `lantern auth` if no token |
 | `claude/settings.shared.json` | Sandbox entries (§10.2); `LANTERN_AGENT=claude` in `env` |
 | Gemini and Codex settings | `LANTERN_AGENT` set the same way |
 | `claude/CLAUDE.md` + links to `~/.gemini/GEMINI.md`, `~/.codex/AGENTS.md` | The pointer line (§4) |
@@ -713,7 +723,8 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 2. Create the three tokens (Mac, Legion, service).
 3. On the Legion: `apps/lantern/setup.sh` (folders, service token), then start the service. It creates its
    label and shows "nothing published yet" until the first notes arrive.
-4. On each machine: `install.sh tools` (it asks for the machine token).
+4. On each machine: `install.sh tools` (it sets the repo and site with `lantern setup`, and asks for the
+   machine token).
 5. In `~/dev/lantern`: `lantern init --write`, fill in the summaries, `lantern publish`.
 
 ### 15.4 Upgrading Lantern

@@ -12,6 +12,12 @@ def test_missing_front_matter(run: Run) -> None:
     assert rules(run({"orbit/a.md": "Just text.\n"})) == [("orbit/a.md", 1, "front-matter")]
 
 
+def test_an_impossible_date_is_a_finding_not_a_crash(run: Run) -> None:
+    (found,) = run({"orbit/a.md": "---\nid: 01JF3K8V2M\ntitle: A\nsummary: S\nwhen: 2024-13-45\n---\nBody.\n"})
+    assert found.rule == "front-matter"
+    assert "isn't valid YAML: month must be in 1..12" in found.message
+
+
 def test_unclosed_front_matter_says_so(run: Run) -> None:
     (found,) = run({"orbit/a.md": "---\nid: 01JF3K8V2M\ntitle: A\nsummary: S\nBody.\n"})
     assert (found.line, found.rule) == (1, "front-matter")

@@ -1,5 +1,6 @@
 """What the checker reports: one finding per problem, naming file, line, rule and fix."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -31,6 +32,11 @@ class Finding:
     severity: Severity
     message: str
     fix: str
+
+
+def error_count(findings: Iterable[Finding]) -> int:
+    """Count the errors among findings: any error fails a check."""
+    return sum(finding.severity is Severity.ERROR for finding in findings)
 
 
 def error(path: PurePosixPath, line: int | None, rule: str, message: str, fix: str) -> Finding:

@@ -1,15 +1,17 @@
 """The ``lantern`` command: argument parsing, output and exit codes (DESIGN.md §5)."""
 
 import argparse
+import getpass
 import json
+import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import IntEnum
 from pathlib import Path, PurePosixPath
-from typing import NoReturn, TextIO
+from typing import NoReturn, Protocol, TextIO
 
-from lantern import config, scratch
-from lantern.check import Finding, Severity, check, load_manifest, overlay_tree
+from lantern import auth, config, git_repo, publish, scaffold, scratch, settings, space
+from lantern.check import Finding, check, error_count, load_manifest, overlay_tree
 
 JSON_VERSION = 1
 
@@ -23,6 +25,41 @@ class Exit(IntEnum):
     OK = 0
     ERROR = 1
     CHECK_FAILED = 2
+    AUTH = 3
+
+
+class Terminal(Protocol):
+    """The person at the keyboard, for the commands that must not run without one."""
+
+    def confirm(self, question: str) -> bool:
+        """Ask a yes-or-no question.
+
+        Args:
+            question: The question, without the ``[y/N]``.
+
+        Returns:
+            True only for a yes.
+        """
+        ...
+
+    def secret(self, prompt: str) -> str:
+        """Read a line without showing it.
+
+        Args:
+            prompt: What to ask for.
+
+        Returns:
+            What was typed.
+        """
+        ...
+
+
+class _NeedsTerminalError(Exception):
+    """A command that asks the person at the keyboard ran without a terminal."""
+
+
+class _CommandError(Exception):
+    """A command can't go ahead; the message says what to do."""
 
 
 class _UsageError(Exception):
@@ -42,10 +79,34 @@ def _parser() -> argparse.ArgumentParser:
     check_parser = commands.add_parser("check", help="check the project's notes against the format")
     check_parser.add_argument("files", nargs="*", type=Path, help="files to check (default: every published file)")
     check_parser.add_argument("--json", action="store_true", help="print findings as JSON")
+    init_parser = commands.add_parser("init", help="propose lantern.yaml and front matter for the project's notes")
+    init_parser.add_argument("--write", action="store_true", help="write them (default: only show them)")
+    new_parser = commands.add_parser("new", help="create a note from the template")
+    new_parser.add_argument("title", help="the note's title")
+    new_parser.add_argument("--dir", help="the folder under root to put it in")
+    new_parser.add_argument("--file", help="its file name (default: made from the title)")
+    publish_parser = commands.add_parser("publish", help="check the project and publish it to the space")
+    publish_parser.add_argument("-m", dest="subject", help="the commit's subject line")
+    publish_parser.add_argument("--dry-run", action="store_true", help="check and show the changes; push nothing")
+    publish_parser.add_argument("--takeover", action="store_true", help="take a folder another project owns")
+    unpublish_parser = commands.add_parser("unpublish", help="remove a project's folder from the space")
+    unpublish_parser.add_argument("--name", required=True, help="the folder to remove")
+    commands.add_parser("auth", help="store or replace this machine's token")
+    setup_parser = commands.add_parser("setup", help="show or set where this machine finds the notes repo and site")
+    setup_parser.add_argument("--repo", help="the notes repo's URL")
+    setup_parser.add_argument("--site", help="the site's address, for the page links publish prints")
     return parser
 
 
-def main(argv: Sequence[str], *, cwd: Path, out: TextIO, err: TextIO) -> int:
+def main(
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    out: TextIO,
+    err: TextIO,
+    env: Mapping[str, str] | None = None,
+    terminal: Terminal | None = None,
+) -> int:
     """Run the command line.
 
     Args:
@@ -53,31 +114,78 @@ def main(argv: Sequence[str], *, cwd: Path, out: TextIO, err: TextIO) -> int:
         cwd: The directory to run in.
         out: Where results go.
         err: Where errors go.
+        env: The environment; the process's by default.
+        terminal: The person at the keyboard, or None when there is no terminal.
 
     Returns:
         The process exit code.
     """
+    env = os.environ if env is None else env
     try:
         args = _parser().parse_args(argv)
     except _UsageError as problem:
         print(problem, file=err)
         return Exit.ERROR
     try:
-        if args.command == "check":
-            return _check(args.files, as_json=args.json, cwd=cwd, out=out)
-    except config.ConfigError as problem:
+        match args.command:
+            case "check":
+                return _check(args.files, as_json=args.json, cwd=cwd, out=out)
+            case "init":
+                return _init(cwd, write=args.write, out=out)
+            case "new":
+                return _new(cwd, args.title, folder=args.dir, file=args.file, out=out)
+            case "publish":
+                return _publish(cwd, args, env=env, terminal=terminal, out=out)
+            case "unpublish":
+                return _unpublish(cwd, args.name, env=env, terminal=terminal, out=out)
+            case "auth":
+                return _auth(terminal, out=out)
+            case "setup":
+                return _setup({name: getattr(args, name) for name in settings.FIELDS}, out=out)
+    except auth.AuthError as problem:
         print(f"lantern: {problem}", file=err)
+        return Exit.AUTH
+    except _NeedsTerminalError:
+        print(f"lantern: `lantern {' '.join(argv)}` needs a terminal: run it yourself", file=err)
+        return Exit.ERROR
+    except (
+        config.ConfigError,
+        scaffold.ScaffoldError,
+        publish.PublishError,
+        scratch.ScratchError,
+        git_repo.GitError,
+        settings.SettingsError,
+        _CommandError,
+    ) as problem:
+        print(f"lantern: {problem}", file=err)
+        return Exit.ERROR
+    except OSError as problem:  # a file the system won't let lantern read or write
+        where = f"{problem.filename}: " if problem.filename else ""
+        print(f"lantern: {where}{problem.strerror or problem}: fix it, then run the command again", file=err)
         return Exit.ERROR
     raise AssertionError(f"unhandled command {args.command}")
 
 
-def _check(paths: list[Path], *, as_json: bool, cwd: Path, out: TextIO) -> int:
+def _project(cwd: Path) -> tuple[config.ProjectConfig, dict[PurePosixPath, Path]]:
     project = config.load(config.find_project_dir(cwd))
     files = config.project_files(project)
     if not files:
         raise config.ConfigError(
             f"the project publishes no files: check root, include and exclude in {config.CONFIG_NAME}"
         )
+    return project, files
+
+
+def _source_of(files: Mapping[PurePosixPath, Path], cwd: Path) -> SourceOf:
+    def source(path: PurePosixPath) -> str:
+        disk = files.get(path)
+        return str(disk.relative_to(cwd, walk_up=True)) if disk is not None else str(path)
+
+    return source
+
+
+def _check(paths: list[Path], *, as_json: bool, cwd: Path, out: TextIO) -> int:
+    project, files = _project(cwd)
     clone = scratch.clone_dir()
     tree = overlay_tree(clone if clone.is_dir() else None, project.name, files)
     if paths:
@@ -95,17 +203,153 @@ def _check(paths: list[Path], *, as_json: bool, cwd: Path, out: TextIO) -> int:
     else:
         scope = list(files)
     findings = check(tree, scope, load_manifest())
-
-    def source(path: PurePosixPath) -> str:
-        disk = files.get(path)
-        return str(disk.relative_to(cwd, walk_up=True)) if disk is not None else str(path)
-
-    errors = sum(finding.severity is Severity.ERROR for finding in findings)
+    source = _source_of(files, cwd)
     if as_json:
-        _print_json(findings, source, out, errors=errors)
+        _print_json(findings, source, out)
     else:
-        _print_text(findings, source, out, errors=errors)
-    return Exit.CHECK_FAILED if errors else Exit.OK
+        _print_text(findings, source, out)
+    return Exit.CHECK_FAILED if error_count(findings) else Exit.OK
+
+
+def _init(cwd: Path, *, write: bool, out: TextIO) -> int:
+    plan = scaffold.plan_init(cwd, island_class=load_manifest().island_class)
+    print(f"{config.CONFIG_NAME} (new):", file=out)
+    for line in plan.config_text.splitlines():
+        print(f"  {line}", file=out)
+    for note in plan.notes:
+        print(f"{note.path}: {'; '.join(note.changes) or 'no change'}", file=out)
+    if not write:
+        print("nothing written: trim the list, then run `lantern init --write`", file=out)
+        return Exit.OK
+    scaffold.write_init(cwd, plan)
+    changed = sum(note.text is not None for note in plan.notes)
+    print(
+        f"wrote {config.CONFIG_NAME} and changed {_count(changed, 'note')}: write the summaries, run "
+        "`lantern check`, then commit them",
+        file=out,
+    )
+    return Exit.OK
+
+
+def _new(cwd: Path, title: str, *, folder: str | None, file: str | None, out: TextIO) -> int:
+    project = config.load(config.find_project_dir(cwd))
+    path = scaffold.new_note(project, title, folder=folder, file=file)
+    print(f"created {path.relative_to(cwd, walk_up=True)}: write its summary and text", file=out)
+    if path not in config.project_files(project).values():
+        print(f"warning: include and exclude in {config.CONFIG_NAME} leave it out, so it won't be published", file=out)
+    return Exit.OK
+
+
+def _clone(machine: settings.Settings, env: Mapping[str, str]) -> git_repo.Clone:
+    url = machine.need_repo()
+    git_repo.check_git_version()
+    return git_repo.Clone(scratch.clone_dir(), url, auth.read_token(env, auth.token_file()), env)
+
+
+def _source_commit(project: config.ProjectConfig) -> str:
+    """The project's commit for the ``Lantern-Source`` trailer, or ``uncommitted``."""
+    return git_repo.source_commit(project.root_dir) or space.UNCOMMITTED_SOURCE
+
+
+def _setup(given: dict[str, str | None], *, out: TextIO) -> int:
+    file = settings.settings_file()
+    current = settings.load(file)
+    if any(value is not None for value in given.values()):
+        current = current.updated(given)
+        settings.save(file, current)
+        print(f"saved to {file}", file=out)
+    for name in settings.FIELDS:
+        print(f"{name}: {getattr(current, name) or '(not set)'}", file=out)
+    return Exit.OK
+
+
+def _need_terminal(terminal: Terminal | None) -> Terminal:
+    if terminal is None:
+        raise _NeedsTerminalError
+    return terminal
+
+
+def _publish(
+    cwd: Path, args: argparse.Namespace, *, env: Mapping[str, str], terminal: Terminal | None, out: TextIO
+) -> int:
+    asker = _need_terminal(terminal) if args.takeover else None  # before anything else can fail
+    project, files = _project(cwd)
+    machine = settings.load(settings.settings_file())
+    clone = _clone(machine, env)
+    if asker is not None and not asker.confirm(
+        f"take over '{project.name}' in the space from whichever project owns it?"
+    ):
+        print("nothing done", file=out)
+        return Exit.OK
+    outcome = publish.publish(
+        project,
+        files,
+        clone,
+        load_manifest(),
+        source=_source_commit(project),
+        subject=args.subject,
+        dry_run=args.dry_run,
+        takeover=args.takeover,
+    )
+    if _report(outcome, _source_of(files, cwd), dry_run=args.dry_run, out=out, verb="publish"):
+        return Exit.CHECK_FAILED
+    if outcome.commit is None:
+        return Exit.OK
+    print(f"pushed {outcome.commit}; pages are live within about 2 minutes", file=out)
+    site = (machine.site or "").rstrip("/")
+    notes = [path for path in outcome.changes.written if space.is_note(path)]
+    for path in notes:
+        print(f"  {site}{space.url_of(path)}", file=out)
+    if notes and not site:
+        print("(run `lantern setup --site <address>` to see these as full links)", file=out)
+    return Exit.OK
+
+
+def _unpublish(cwd: Path, name: str, *, env: Mapping[str, str], terminal: Terminal | None, out: TextIO) -> int:
+    asker = _need_terminal(terminal)
+    project = config.load(config.find_project_dir(cwd))
+    clone = _clone(settings.load(settings.settings_file()), env)
+    if not asker.confirm(f"remove '{name}' and all its pages from the space?"):
+        print("nothing done", file=out)
+        return Exit.OK
+    outcome = publish.unpublish(name, project.project_id, clone, load_manifest(), source=_source_commit(project))
+    if _report(outcome, str, dry_run=False, out=out, verb="unpublish"):
+        return Exit.CHECK_FAILED
+    if outcome.commit is None:
+        return Exit.OK
+    print(f"pushed {outcome.commit}; '{name}' leaves the site within about 2 minutes", file=out)
+    return Exit.OK
+
+
+def _report(outcome: publish.Outcome, source: SourceOf, *, dry_run: bool, out: TextIO, verb: str) -> bool:
+    """Print the findings and the changes; the caller says what was pushed.
+
+    Returns:
+        True when the check failed, so nothing was pushed.
+    """
+    if outcome.findings:
+        _print_text(outcome.findings, source, out)
+    if outcome.failed:
+        print(f"nothing pushed: fix the errors, then {verb} again", file=out)
+        return True
+    if not outcome.changes:
+        print(f"nothing to {verb}", file=out)
+    for word, paths in outcome.changes.by_kind():
+        for path in paths:
+            print(f"{word}: {path}", file=out)
+    if dry_run:
+        print("dry run: nothing pushed", file=out)
+    return False
+
+
+def _auth(terminal: Terminal | None, *, out: TextIO) -> int:
+    token = _need_terminal(terminal).secret("GitHub token for lantern-notes (hidden): ").strip()
+    if not token:
+        raise _CommandError("no token entered: nothing changed; run `lantern auth` again and paste the token")
+    file = auth.token_file()
+    auth.store_token(token, file)
+    print(f"saved to {file} (readable by you only)", file=out)
+    return Exit.OK
 
 
 def _unresolved_name(path: Path) -> Path:
@@ -116,19 +360,20 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
-def _print_text(findings: list[Finding], source: SourceOf, out: TextIO, *, errors: int) -> None:
+def _print_text(findings: list[Finding], source: SourceOf, out: TextIO) -> None:
     for finding in findings:
         where = source(finding.path) + (f":{finding.line}" if finding.line is not None else "")
         print(f"{where}: {finding.severity} [{finding.rule}] {finding.message}", file=out)
         print(f"  fix: {finding.fix}", file=out)
+    errors = error_count(findings)
     warnings = len(findings) - errors
     print("all good" if not findings else f"{_count(errors, 'error')}, {_count(warnings, 'warning')}", file=out)
 
 
-def _print_json(findings: list[Finding], source: SourceOf, out: TextIO, *, errors: int) -> None:
+def _print_json(findings: list[Finding], source: SourceOf, out: TextIO) -> None:
     document = {
         "v": JSON_VERSION,
-        "ok": not errors,
+        "ok": not error_count(findings),
         "findings": [
             {
                 "path": str(finding.path),
@@ -146,6 +391,23 @@ def _print_json(findings: list[Finding], source: SourceOf, out: TextIO, *, error
     out.write("\n")
 
 
+class _Console:
+    """The real terminal."""
+
+    def confirm(self, question: str) -> bool:
+        try:
+            return input(f"{question} [y/N] ").strip().lower() in {"y", "yes"}
+        except EOFError:  # Ctrl-D: no answer is a no
+            return False
+
+    def secret(self, prompt: str) -> str:
+        try:
+            return getpass.getpass(prompt)
+        except EOFError:  # Ctrl-D: nothing entered
+            return ""
+
+
 def main_exit() -> None:
     """Entry point for the ``lantern`` script."""
-    sys.exit(main(sys.argv[1:], cwd=Path.cwd(), out=sys.stdout, err=sys.stderr))
+    terminal = _Console() if sys.stdin.isatty() else None
+    sys.exit(main(sys.argv[1:], cwd=Path.cwd(), out=sys.stdout, err=sys.stderr, terminal=terminal))
