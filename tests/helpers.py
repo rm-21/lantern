@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -10,6 +11,7 @@ import pytest
 
 from lantern import git_repo, space
 from lantern.check import Finding, check, folder_tree, load_manifest
+from lantern.forge.base import READER, Closure, ForgeError, Health, Message, NotFoundError, Thread, ThreadMeta
 from lantern.git_repo import Clone
 from lantern.service import build_loop
 
@@ -150,3 +152,67 @@ def service_builder(tmp_path: Path, url: str, render: build_loop.Renderer, clock
     data = tmp_path / "data"
     clone = clone_at(data / build_loop.REPO_DIR, url)
     return build_loop.Builder(data, clone, load_manifest(), render=render, clock=clock)
+
+
+class FakeForge:
+    """A forge in memory (DESIGN.md §13): records each call, and raises ``fail`` while it is set.
+
+    ``fail`` is raised from every call, or only from the one ``failing`` names.
+    """
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.stored: dict[int, Thread] = {}
+        self.calls: list[str] = []
+        self.fail: ForgeError | None = None
+        self.failing: str | None = None
+        self.token_expires_at: datetime | None = None
+        self.while_listing: Callable[[], object] | None = None
+        """Run in the middle of listing threads, as another request would."""
+
+    def _call(self, name: str) -> None:
+        self.calls.append(name)
+        if self.fail is not None and self.failing in (None, name):
+            raise self.fail
+
+    def _get(self, number: int) -> Thread:
+        if number not in self.stored:
+            raise NotFoundError(f"no Lantern thread #{number}")
+        return self.stored[number]
+
+    def threads(self, project: str) -> list[Thread]:
+        self._call("threads")
+        found = [thread for thread in self.stored.values() if thread.meta.project == project]
+        if self.while_listing is not None:
+            self.while_listing()
+        return found
+
+    def thread(self, number: int) -> Thread:
+        self._call("thread")
+        return self._get(number)
+
+    def create(self, meta: ThreadMeta, body: str) -> Thread:
+        self._call("create")
+        number = len(self.stored) + 1
+        self.stored[number] = Thread(number, meta, (Message(READER, body, self.clock()),))
+        return self.stored[number]
+
+    def add_message(self, number: int, body: str, author: str) -> Message:
+        self._call("add_message")
+        thread = self._get(number)
+        message = Message(author, body, self.clock())
+        self.stored[number] = replace(thread, messages=(*thread.messages, message))
+        return message
+
+    def close(self, number: int, closure: Closure) -> Thread:
+        self._call("close")
+        self.stored[number] = replace(self._get(number), closure=closure)
+        return self.stored[number]
+
+    def reopen(self, number: int) -> None:
+        self._call("reopen")
+        self.stored[number] = replace(self._get(number), closure=None)
+
+    def health(self) -> Health:
+        self._call("health")
+        return Health(self.token_expires_at)

@@ -207,3 +207,9 @@ def test_only_space_parses_yaml() -> None:
 def test_load_yaml_raises_yaml_errors_only(text: str) -> None:
     with pytest.raises(yaml.YAMLError):
         space.load_yaml(text)
+
+
+def test_a_note_key_names_its_project() -> None:
+    key = space.note_key("orbit", "01JF3K8V2M")
+    assert key == "orbit/01JF3K8V2M"
+    assert space.key_project(key) == "orbit"

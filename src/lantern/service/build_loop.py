@@ -17,7 +17,7 @@ import logging
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,7 +27,7 @@ from lantern import auth, space
 from lantern.check import KitManifest, check, errors, folder_tree
 from lantern.git_repo import Clone, GitError
 from lantern.site import zensical
-from lantern.site.model import SiteModel, build_model, write_note_index
+from lantern.site.model import NoteEntry, SiteModel, build_model, load_note_index, write_note_index
 
 POLL_SECONDS = 120.0
 """How long to wait between fetches while they work."""
@@ -102,6 +102,19 @@ class Status:
         return now - (self.last_fetch_at or self.started_at) > STALE_AFTER
 
 
+@dataclass(frozen=True)
+class Served:
+    """The build being served, as the threads API reads it.
+
+    Attributes:
+        commit: The commit it was built from.
+        notes: The note index: each note's key, with its page and path.
+    """
+
+    commit: str
+    notes: Mapping[str, NoteEntry]
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -135,6 +148,7 @@ class Builder:
         self._failed: str | None = None
         self._fetch_failures = 0
         self._lock = threading.Lock()
+        self._last_served: tuple[str, Served] | None = None
         commit, built_at = self._served_build()
         self._status = Status(started_at=clock(), commit=commit, built_at=built_at)
 
@@ -152,6 +166,29 @@ class Builder:
         if not current.is_dir():
             return None
         return current.resolve() / RENDER_DIR / zensical.SITE_DIR
+
+    def served(self) -> Served | None:
+        """The commit and note index of the build being served; None before the first good build or if unreadable.
+
+        Both come from the build ``current`` links to now, and are read again only once another
+        build is swapped in.
+        """
+        try:
+            folder = (self.data / CURRENT).resolve(strict=True)
+        except OSError:
+            return None
+        with self._lock:
+            # each build gets a new folder name, so the name alone tells whether the cache is this build's
+            if self._last_served is not None and self._last_served[0] == folder.name:
+                return self._last_served[1]
+        try:
+            served = Served(_read_record(folder)[0], load_note_index(folder / NOTE_INDEX))
+        except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError) as problem:
+            _log.warning("the served build in %s can't be read (%s): threads wait for the next build", folder, problem)
+            return None
+        with self._lock:
+            self._last_served = (folder.name, served)
+        return served
 
     def poll(self) -> float:
         """Fetch, and build the main branch if it moved to a commit not yet tried.
@@ -196,8 +233,7 @@ class Builder:
         """The commit and build time of the build ``current`` links to, if it can be read."""
         file = self.data / CURRENT / BUILD_FILE
         try:
-            record = json.loads(file.read_text(encoding="utf-8"))
-            return str(record["commit"]), datetime.fromisoformat(record["built_at"])
+            return _read_record(file.parent)
         except FileNotFoundError:
             return None, None
         except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as problem:
@@ -272,13 +308,18 @@ class Builder:
                 shutil.rmtree(build, ignore_errors=True)
 
 
+def _read_record(folder: Path) -> tuple[str, datetime]:
+    """The commit and build time a build folder's record holds."""
+    record = json.loads((folder / BUILD_FILE).read_text(encoding="utf-8"))
+    return str(record["commit"]), datetime.fromisoformat(record["built_at"])
+
+
 def _for_the_service(problem: Exception) -> str:
     """A fetch failure, worded for the service: a refused token is fixed where the service reads it."""
     if not isinstance(problem, auth.AuthError):
         return str(problem)
     said = str(problem).partition("\n")[2]
-    fix = f"put a valid token in {auth.SERVICE_TOKEN_FILE} or set {auth.TOKEN_ENV}"
-    return f"GitHub refused the token, or there is none: {fix}" + (f"\n{said}" if said else "")
+    return f"GitHub refused the token, or there is none: {auth.service_token_fix()}" + (f"\n{said}" if said else "")
 
 
 def run(builder: Builder, stop: threading.Event) -> None:

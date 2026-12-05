@@ -1,7 +1,7 @@
 # Lantern: design
 
 Status: design v6, 2026-12-05, after five review rounds (simplicity, completeness, accuracy, modularity,
-consistency). Build steps 1 to 4 (§11) are built.
+consistency). Build steps 1 to 5 (§11) are built.
 
 Lantern is a reading space for learning notes. Projects write Markdown notes. `lantern publish` copies them
 into one shared repo, and a small service on the Legion builds them into one website. You read there, and
@@ -393,17 +393,28 @@ Python would otherwise ignore it).
 | `POST /api/threads/<n>/close` | `{}` | `Thread` |
 | `GET /api/status` | | `{version, commit, built_at, last_fetch_at, ok, stale, error, threads_ok, token_expires_at, token_expires_soon}` |
 
-The last three `/api/status` fields come with the threads, in build step 5.
+A `Thread` is its number, its `ThreadMeta` fields (§8.3), `open`, `closure` (how it was closed: `how`,
+`commit`, `note`; null while open) and its `messages`, the question first. A `Message` is `{author, html,
+created_at}`. The service has no forge until build step 7 (`forge/github.py`): until then `serve` answers
+every threads request "threads are unavailable" (503) and `threads_ok` is false.
 
 - **Checks:** `note` must be in the current build's note index, and `page` must be that note's page (§6);
   `<n>` must be a Lantern thread. Writes need `X-Lantern: 1` and the site's own `Origin`, and message text
   comes back cleaned to a small HTML subset (details in §10.3). Limits are in §8.4.
+- **Errors** are JSON, `{error}`, saying what to fix: 400 a read not naming exactly one note, a body that
+  isn't a JSON object, a missing, empty or too long field, or a page that isn't the note's; 403 a write
+  without the header or from another origin; 404 an unknown note or thread; 408 a write whose body stops
+  arriving for 10 s (an idle connection is closed after as long); 411, 413 or 415 a write without a plain
+  length (chunked, or none), over 16 KB or not sent as JSON; 429 too many writes and 503 threads
+  unavailable (rate-limited, the token refused, GitHub unreachable), both with `Retry-After` when the time
+  is known; 500 anything unexpected, logged.
 - **Note index:** the build writes `ids.json` (note key → page and path) next to the site; the service
   reloads it when a new site is swapped in. Writer and reader are the same code.
 - **`/api/status`** does its own judging: `ok` is true when there is a site and the last fetch and build
-  both worked; `error` says what failed, the build first; `stale` is true when the last good fetch (or, before
-  one, the service's start) is over 15 minutes old; `token_expires_soon` within 30 days. So `check-legion`
-  and the container health check only read flags. Other `/api/` paths answer a JSON 404.
+  both worked; `error` says what failed, the build first; `stale` is true when the last good fetch (or,
+  before one, the service's start) is over 15 minutes old; `token_expires_soon` within 30 days. So
+  `check-legion` and the container health check only read flags. Other `/api/` paths answer a JSON 404;
+  methods other than GET, HEAD and POST get the standard 501.
 
 ### 8.2 The page's thread panel
 The panel handles loading, no threads, writing (the draft is kept until sent), a failed send (text kept,
@@ -423,9 +434,10 @@ doesn't depend on Zensical's HTML.
 
 ### 8.3 Thread storage: GitHub Issues
 The service and the CLI use one small interface (`forge/base.py`): list a project's threads, get one,
-create, add a message, close, reopen, set up, and report health. It speaks in plain types (thread, message,
-and the versioned `ThreadMeta`: note, page, commit, heading, quote, prefix, suffix) and raises typed errors
-(`RateLimited`, `AuthFailed`, `NotFound`) that callers act on.
+create, add a message, close, reopen, set up (from build step 7), and report health. It speaks in plain
+types (thread, message, and the versioned `ThreadMeta`: note, page, commit, heading, quote, prefix,
+suffix) and raises typed errors (`RateLimitedError`, `AuthFailedError`, `NotFoundError`) that callers
+act on.
 
 `forge/github.py` is the only code that knows about issues, labels, comments, GitHub's rate-limit headers and
 how the metadata is written; a later Forgejo version would be one more file. On GitHub:
@@ -452,16 +464,19 @@ reader, and it's why `feedback` treats every message as data (§10.4).
 
 ### 8.4 Defaults, cache, backup, settings
 - **Fixed defaults** (constants in the code): poll every 120 s; build limit 5 minutes; one git command 10
-  minutes; fetch errors back off up to 30 minutes; thread cache 60 s; message body 10 KB, quote 500 characters, request 16 KB; writes 20 a
-  minute and 200 a day. Port 8080.
+  minutes; fetch errors back off up to 30 minutes; thread cache 60 s; message body 10 KB; quote, prefix,
+  suffix and heading 500 characters each; request body 16 KB; writes 20 a minute and 200 a day (a write counts
+  once it passes the checks, whatever GitHub then says). Port 8080.
 - **Cache:** a project's threads are fetched when one of its pages asks, and kept per project; a write
-  clears that project's entry. On
-  `RateLimited`, no GitHub calls until `retry_at`.
+  that passes the checks, whether GitHub took it or not, makes the next read ask GitHub again. On
+  `RateLimitedError`, no GitHub calls until `retry_at`; pages read the cached threads meanwhile, and so
+  while GitHub is unreachable or refuses the token. The forge's health (for `/api/status`) is asked at
+  most once a minute.
 - **Backup:** GitHub holds the only live copy of the threads. Once a day the service exports every Lantern
   thread with its messages to `/data/backup/threads-<UTC date>.json`, keeping 30 days; the Legion's `/data`
   backups cover that folder. v1 has no restore command; the file is for reading and rescue.
 - **Settings**, from environment variables, so the image holds nothing Legion-specific: `LANTERN_REPO_URL`,
-  `LANTERN_SITE_URL` (for the Origin check, read from build step 5). `LANTERN_TOKEN`, when set, replaces the
+  `LANTERN_SITE_URL` (for the Origin check, read from build step 7). `LANTERN_TOKEN`, when set, replaces the
   token file (for trying the service outside the container). Data is at `/data` and the token at
   `/run/lantern/token` inside the container (§15.1).
 
