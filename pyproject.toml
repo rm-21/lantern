@@ -29,6 +29,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Tests import their shared builders from tests/helpers.py by module name.
+pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
 xfail_strict = true
 tmp_path_retention_policy = "none"

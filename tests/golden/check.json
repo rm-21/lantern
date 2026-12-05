@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "ok": false,
+  "findings": [
+    {
+      "path": "orbit/fetching/bad.md",
+      "source": "docs/fetching/bad.md",
+      "line": 6,
+      "rule": "title-heading",
+      "severity": "error",
+      "message": "the body has a level-1 heading 'Title'; the title comes from front matter",
+      "fix": "remove it (the page shows the front matter title), or make it '##'"
+    },
+    {
+      "path": "orbit/fetching/bad.md",
+      "source": "docs/fetching/bad.md",
+      "line": 8,
+      "rule": "email",
+      "severity": "warning",
+      "message": "email address someone@gmail.com",
+      "fix": "use one at example.com unless it must be real; if so, end the line with <!-- lantern-allow: email -->"
+    },
+    {
+      "path": "orbit/fetching/bad.md",
+      "source": "docs/fetching/bad.md",
+      "line": 8,
+      "rule": "link",
+      "severity": "warning",
+      "message": "can't check link to ../../moon/x.md: project 'moon' isn't in the local copy",
+      "fix": "run `lantern publish --dry-run` to fetch the space, then check again"
+    },
+    {
+      "path": "orbit/fetching/bad.md",
+      "source": "docs/fetching/bad.md",
+      "line": 8,
+      "rule": "link",
+      "severity": "error",
+      "message": "link to gone.md: orbit/fetching/gone.md doesn't exist",
+      "fix": "fix the path; it is relative to this note and points at the .md file"
+    }
+  ]
+}
+
