@@ -1,0 +1,103 @@
+[project]
+name = "lantern"
+version = "0.1.0"
+description = "A reading space for learning notes: publish Markdown notes, read them on one site, discuss any passage"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "pyyaml>=6",
+]
+
+[project.scripts]
+lantern = "lantern.cli:main_exit"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lantern"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "ruff>=0.17.5",
+    "ty==0.0.104",
+]
+
+# ── pytest ────────────────────────────────────────────────────────────────────
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
+xfail_strict = true
+tmp_path_retention_policy = "none"
+filterwarnings = ["error"]
+
+# ── ruff ──────────────────────────────────────────────────────────────────────
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+# Not project source: agent tooling state (.claude, partly unreadable to sandboxed tools).
+extend-exclude = [".claude"]
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # pyflakes
+    "I",     # import sorting
+    "N",     # naming
+    "UP",    # modern syntax
+    "B",     # likely bugs
+    "SIM",   # simplifications
+    "C4",    # comprehensions
+    "RET",   # return consistency
+    "PTH",   # pathlib over os.path
+    "ANN",   # every function annotated; `Any` banned (ANN401)
+    "D",     # docstrings
+    "S",     # security
+    "DTZ",   # no naive datetimes
+    "PT",    # pytest style
+    "ERA",   # no commented-out code
+    "PGH",   # a suppression must name its rule
+    "TID",   # banned imports, listed below
+    "RUF",   # ruff's own rules
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "no Any; use object, a Protocol or a type parameter"
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert freely and are documented by their names.
+"tests/**" = ["S101", "D"]
+
+# ── ty ────────────────────────────────────────────────────────────────────────
+
+[tool.ty.rules]
+# Promote every warning-level rule to an error: a warning nobody must fix is noise.
+possibly-unresolved-reference = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-missing-implicit-call = "error"
+possibly-missing-submodule = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+redundant-cast = "error"
+deprecated = "error"
+ignore-comment-unknown-rule = "error"
+invalid-ignore-comment = "error"
+ambiguous-protocol-member = "error"
+ineffective-final = "error"
+shadowed-type-variable = "error"
+redundant-final-classvar = "error"
+unused-awaitable = "error"
+useless-overload-body = "error"
+invalid-enum-member-annotation = "error"
+invalid-legacy-positional-parameter = "error"
+# Off by default
+division-by-zero = "error"
