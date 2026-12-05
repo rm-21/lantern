@@ -18,8 +18,8 @@ from lantern import space
 from lantern.check.context import Context, Note
 from lantern.check.findings import ISLANDS_GUIDE, Finding, error
 from lantern.check.manifest import FIELD_TYPES, DataBlockSchema, KitManifest
-from lantern.check.markdown import Fence, Island
 from lantern.check.script import SCRIPT_RULE, check_script
+from lantern.notes_md import Fence, Island
 
 HTML_RULE = "html"
 ISLAND_RULE = "island"

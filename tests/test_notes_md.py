@@ -1,6 +1,6 @@
 from lantern.check import load_manifest
-from lantern.check.markdown import Document, plain_text
-from lantern.check.markdown import scan as scan_with
+from lantern.notes_md import Document, plain_text
+from lantern.notes_md import scan as scan_with
 
 ISLAND_CLASS = load_manifest().island_class
 

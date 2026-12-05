@@ -154,15 +154,9 @@ def project_files(config: ProjectConfig) -> dict[PurePosixPath, Path]:
     Returns:
         Each file's path in the space (``<name>/<path under root>``) mapped to the file on disk.
     """
-    files: dict[PurePosixPath, Path] = {}
-    root_dir = config.root_dir
-    for folder, dirs, names in root_dir.walk():
-        links = [entry for entry in dirs if (folder / entry).is_symlink()]
-        dirs[:] = [entry for entry in dirs if entry not in links and entry != space.GIT_DIR]
-        for entry in sorted([*names, *links]):
-            relative = PurePosixPath((folder / entry).relative_to(root_dir).as_posix())
-            if any(relative.full_match(pattern) for pattern in config.include) and not any(
-                relative.full_match(pattern) for pattern in config.exclude
-            ):
-                files[config.name / relative] = folder / entry
-    return files
+    return {
+        config.name / relative: file
+        for relative, file in space.list_files(config.root_dir).items()
+        if any(relative.full_match(pattern) for pattern in config.include)
+        and not any(relative.full_match(pattern) for pattern in config.exclude)
+    }

@@ -165,11 +165,11 @@ Lantern-Source: <project commit sha, or "uncommitted">
 - **Home page:** every project (title, summary, page count, last update) and recently updated pages. With
   nothing published yet it says so and points to the guide. A footer links the guide and the gallery.
 - **Project pages:** a project without an `index.md` gets one made for it (title, summary, page list).
-- **Search** covers every note's title, summary, tags, headings and text, plus the guide. Not code, islands or
-  threads. Results show the project.
+- **Search** covers every note's title, summary, tags, headings and text, plus the guide and the project
+  pages Lantern makes. Not code, islands, threads, the home page or the tags page. Results show the project.
 - **Tags:** one tags page, made by Lantern, and chips on each page.
 - **Dates:** a page's "last update" is the newest commit that touched its file. Dates are stored in UTC and
-  shown in your local time.
+  shown in your local time (in UTC until build step 6).
 
 ### 3.5 Conversations
 1. On a page, select a passage (or tap a paragraph on a phone) → **Discuss** → write a question. A selection
@@ -454,10 +454,15 @@ The service keeps a full clone of `lantern-notes` (no `--depth`, so page dates a
 3. Refuse a `meta.yaml` format newer than this version knows ("upgrade lantern" banner).
 4. **Check** with the same checker as the CLI. Errors → keep the current site and report them.
 5. **Build the site model** (projects, pages, URLs, menu, tags, dates, the note index), adding the guide and
-   gallery from the package. Then **render** it with Zensical: write `zensical.toml` and the pages,
-   translating the neutral parts (`> [!note]` callouts to admonitions, `.md` links to URLs, menu order, the
-   home page, auto-made indexes, the tags page, the page contract of §8.2), plus the kit. Run
-   `zensical build`.
+   gallery from the package. Then **render** it with Zensical: write `zensical.toml` (the menu in order, an
+   explicit Markdown-extension list) and the pages, plus the kit (from build step 6, §11), and run
+   `zensical build --strict` (a warning fails the build). Zensical handles callouts (`pymdownx.quotes`) and
+   `.md` links with their anchors itself. The renderer adds the rest: `markdown` on `<details>` so their
+   Markdown renders, `data-search-exclude` on islands, code removed from the search index, the home page, a
+   page for each project without an `index.md`, the tags page, tag chips linking to it, and the page
+   contract of §8.2 (a theme override). Zensical puts titles into its HTML unescaped, so the renderer
+   escapes every title it hands over. `attr_list` stays off: it would let a note set attributes such as
+   `onclick` without writing HTML.
 6. Swap the new site and `ids.json` into place in one step, then delete old build folders.
 
 **On failure** the last good site stays up with a "site is behind: build failed" banner, and `/api/status`
@@ -465,7 +470,8 @@ reports it. A failed commit isn't retried until `origin/main` moves.
 
 One project's error blocks the whole build. That's accepted: `publish` runs the same checker on the same
 tree first, so this only happens on a direct push or a new checker version, and the banner names the
-project.
+project. A project folder without a valid `.lantern.json` (which `publish` always writes) fails the build
+the same way.
 
 ---
 
@@ -570,10 +576,13 @@ src/lantern/
   scaffold.py            init and new, with templates/
   publish.py             ownership, sync, commit, retry, unpublish; returns the notes it removed
   improve.py             feedback, reply, resolve, open threads on removed notes (uses forge, scratch, space)
-  check/                 the checker: tree (folder and overlay), markdown (a small scanner), frontmatter, body,
-                         links, files, html_islands, script (island code), secrets; reads kit/manifest.json
+  notes_md.py            a small Markdown scanner for notes (fences, islands, headings, callouts, links,
+                         inline HTML), with line numbers: used by the checker and the renderer
+  check/                 the checker: tree (folder and overlay), frontmatter, body, links, files,
+                         html_islands, script (island code), secrets; reads kit/manifest.json
   forge/                 base.py (calls, types, errors), github.py (everything GitHub)
-  site/                  model.py (site model, ids.json write and load), zensical.py (render(model, out))
+  site/                  model.py (site model, ids.json write and load), zensical.py
+                         (render(model, out, island_class=…)), theme/ (Zensical template overrides)
   service/               app.py (site + /api), threads.py (cache, limits, forge calls, daily backup),
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
   kit/                   lantern.css, lantern.js, vendor/ (+ LOCK, licences), manifest.json, gallery
@@ -582,10 +591,11 @@ tests/
 ```
 
 - **Dependencies point one way:** `cli` and `service` use the rest; `check` and `site` both read through
-  `space` and don't import each other; `check` has no network and no clone of its own (the caller passes the
-  tree); `publish` never touches the forge (`cli` asks `improve` about threads on removed notes); nothing
-  imports `cli` or `service`; only `forge/github.py` talks to the GitHub API. `build_loop` calls check, then
-  the model, then the renderer. One-time migrations get their own folder when the first is needed.
+  `space` and `notes_md` and don't import each other (the caller passes the renderer the kit's island
+  class); `check` has no network and no clone of its own (the caller passes the tree); `publish` never
+  touches the forge (`cli` asks `improve` about threads on removed notes); nothing imports `cli` or
+  `service`; only `forge/github.py` talks to the GitHub API. `build_loop` calls check, then the model,
+  then the renderer. One-time migrations get their own folder when the first is needed.
 - **The contracts** other things depend on, each with a version where it outlives a release: the notes repo
   and `meta.yaml` format with its commit trailers (§3.3), front matter (§6), `ThreadMeta` (`v`, §8.3), `--json` output (`v`, §5).
   Within one pin: `kit/manifest.json` (§7.1), the page contract (§8.2), the forge interface (§8.3),
@@ -598,7 +608,9 @@ tests/
    its own docs.
 4. `build_loop` and `app.py` serving the site; the container.
 5. Forge base and a fake forge, then the API and `threads.py`.
-6. The kit and gallery, then the thread panel, with Playwright.
+6. The kit and gallery (with the vendored Mermaid and KaTeX, and `lantern-chart` rendering with its data file
+   inlined; until then those blocks render as code), dates shown in local time (until then in UTC), then
+   the thread panel, with Playwright.
 7. `forge/github.py`, then `improve` (`feedback`, `reply`, `resolve`).
 8. dotfiles deployment, backup, `check-legion`.
 
@@ -643,10 +655,23 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 
 ## 14. To verify while building
 
-- **Zensical:** raw HTML passing through for islands; theme overrides (for the page contract's wrapper) and
-  extra CSS/JS, including module scripts; the admonition translation; that an explicit Markdown-extension
-  list replaces the defaults; pointing Mermaid and KaTeX at local copies; search across nested sections and
-  leaving code out; build time with hundreds of pages; release cadence.
+- **Zensical** (checked 2026-12-05 against 0.1.5, see §9 for what it changed):
+  - raw HTML passes through for islands unchanged, scripts and blank lines included;
+  - a `custom_dir` override wraps the content for the page contract, and `extra_javascript` takes
+    `type = "module"`;
+  - `pymdownx.quotes` with `callouts = true` renders `> [!note]` itself, so no translation is needed;
+  - an explicit Markdown-extension list replaces the defaults (Zensical always adds `toc` and `tables`);
+  - relative `.md` links, anchors and cross-project links become URLs, and `space.heading_anchors`
+    matches Zensical's anchors;
+  - search covers nested sections but indexes code and island text; `data-search-exclude` and removing
+    `<pre>` from `search.json` leave them out;
+  - titles go into the HTML unescaped, and the default theme loads Google Fonts (`font = false`);
+  - 600 pages build in 2.4 s cold, 0.7 s warm; `navigation.prune` keeps pages at about 66 KB instead of
+    260 KB; the build cache stays in the build folder;
+  - releases are 0.x, about weekly: pin the exact version.
+  - **Still open, for step 6:** the theme loads Mermaid from unpkg unless a global `mermaid` exists, so the
+    kit loads its copy first (in the override's `extrahead`); confirm in the browser that no CDN request is
+    made. KaTeX isn't loaded by the theme; the kit loads it.
 - **Text selection on iOS Safari**, and tap-a-paragraph for Discuss, on a real phone.
 - **Rootless Docker:** container-root writing the bind-mounted data folder as your user; a full build with
   the read-only root filesystem and only `/tmp` writable; BuildKit building from a git URL at a commit.

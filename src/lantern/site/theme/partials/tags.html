@@ -1,0 +1,8 @@
+{#- Tag chips, each linking to its entry on Lantern's tags page. -#}
+{% if tags %}
+  <nav class="md-tags">
+    {% for tag in tags %}
+      <a href="{{ (config.extra.lantern_tags ~ '#' ~ tag.name) | url }}" class="md-tag">{{ tag.name }}</a>
+    {% endfor %}
+  </nav>
+{% endif %}

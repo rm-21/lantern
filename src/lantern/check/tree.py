@@ -32,16 +32,6 @@ class Tree(Protocol):
         ...
 
 
-def _walk(top: Path) -> dict[PurePosixPath, Path]:
-    files: dict[PurePosixPath, Path] = {}
-    for folder, dirs, names in top.walk():
-        links = [entry for entry in dirs if (folder / entry).is_symlink()]
-        dirs[:] = [entry for entry in dirs if entry not in links and entry != space.GIT_DIR]
-        for entry in [*names, *links]:
-            files[PurePosixPath((folder / entry).relative_to(top).as_posix())] = folder / entry
-    return files
-
-
 class _FileTree:
     def __init__(self, files: Mapping[PurePosixPath, Path], *, complete: bool) -> None:
         self._files = dict(files)
@@ -75,7 +65,7 @@ def folder_tree(top: Path) -> Tree:
     Returns:
         A complete tree.
     """
-    return _FileTree(_walk(top), complete=True)
+    return _FileTree(space.list_files(top), complete=True)
 
 
 def overlay_tree(space_dir: Path | None, project: str, files: Mapping[PurePosixPath, Path]) -> Tree:
@@ -89,6 +79,6 @@ def overlay_tree(space_dir: Path | None, project: str, files: Mapping[PurePosixP
     Returns:
         A tree that is complete only when a clone was given.
     """
-    base = {} if space_dir is None else _walk(space_dir)
+    base = {} if space_dir is None else space.list_files(space_dir)
     kept = {path: file for path, file in base.items() if path.parts[0] != project}
     return _FileTree({**kept, **files}, complete=space_dir is not None)

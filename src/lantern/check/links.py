@@ -6,7 +6,7 @@ from urllib.parse import unquote
 from lantern import space
 from lantern.check.context import Context, Note
 from lantern.check.findings import Finding, error, warning
-from lantern.check.markdown import Link
+from lantern.notes_md import Link
 
 _EXTERNAL_SCHEMES = ("http", "https", "mailto")
 

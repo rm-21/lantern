@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
@@ -14,6 +15,11 @@ type Run = Callable[..., list[Finding]]
 def note(body: str = "Some text.\n", *, note_id: str = NOTE_ID, title: str = "A note", extra: str = "") -> str:
     """A note with valid front matter and the given body."""
     return f"---\nid: {note_id}\ntitle: {title}\nsummary: What it is.\n{extra}---\n{body}"
+
+
+def project_file(title: str) -> str:
+    """A project's ``.lantern.json``, as ``publish`` writes it."""
+    return json.dumps({"project_id": "P000000001", "title": title, "summary": f"{title} notes."})
 
 
 def write(top: Path, files: Files) -> Path:

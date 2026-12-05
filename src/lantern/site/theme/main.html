@@ -1,0 +1,13 @@
+{#- Lantern's override of the theme's page template (DESIGN.md §8.2). Every note page wraps its
+    content in the page contract's element; lantern.js reads only that, never the theme's HTML. -#}
+{% extends "base.html" %}
+{% block content %}
+  {% if page.meta and page.meta.lantern_note %}
+    <div data-lantern-note="{{ page.meta.lantern_note }}" data-lantern-page="{{ page.meta.lantern_page }}">
+      {{ super() }}
+    </div>
+    <p class="lt-updated">Last update <time datetime="{{ page.meta.lantern_updated }}">{{ page.meta.lantern_updated[:10] }}</time></p>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
