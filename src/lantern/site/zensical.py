@@ -41,6 +41,7 @@ from lantern.site.model import Page, Project, Section, SiteModel
 SITE_NAME = "Lantern"
 HOME_PAGE = PurePosixPath(space.INDEX_NAME)
 HOME_TITLE = "Home"
+TAGS_TITLE = "Tags"
 TAGS_PAGE = PurePosixPath(space.TAGS_DIR, space.INDEX_NAME)
 DOCS_DIR = "docs"
 OVERRIDES_DIR = "overrides"
@@ -105,19 +106,20 @@ class RenderError(Exception):
     """
 
 
-def render(model: SiteModel, out: Path, *, island_class: str) -> Path:
+def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | None = None) -> Path:
     """Render the site.
 
     Args:
         model: What the site shows.
         out: An empty or missing folder to build in.
         island_class: The class marking an island, from the kit manifest.
+        timeout: Seconds ``zensical build`` may take; no limit when None.
 
     Returns:
         The folder holding the built site, ``out/site``.
 
     Raises:
-        RenderError: When ``zensical build`` fails or warns.
+        RenderError: When ``zensical build`` fails, warns or runs out of time.
     """
     docs = out / DOCS_DIR
     docs.mkdir(parents=True)
@@ -134,13 +136,17 @@ def render(model: SiteModel, out: Path, *, island_class: str) -> Path:
         if project.menu.index is None:
             _write(docs / project.index_path, _project_page(project))
     (out / "zensical.toml").write_text(_config(model), encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, "-m", "zensical", "build", "--strict"],
-        cwd=out,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "zensical", "build", "--strict"],
+            cwd=out,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise RenderError(f"zensical build took over {timeout:.0f} s and was stopped") from None
     if result.returncode != 0:
         report, _, traceback = result.stderr.partition("Traceback (most recent call last):")
         last_error = traceback.strip().splitlines()[-1:]  # the rest of the traceback is Zensical's own
@@ -264,7 +270,7 @@ def _menu_list(section: Section, here: str) -> str:
 
 def _tags_page(model: SiteModel) -> str:
     here = space.url_of(TAGS_PAGE)
-    parts = [_front_matter("Tags", search=_NOT_SEARCHED)]
+    parts = [_front_matter(TAGS_TITLE, search=_NOT_SEARCHED)]
     tags = model.tags()
     if not tags:
         parts.append("<p>No page has tags yet.</p>\n")
@@ -302,7 +308,7 @@ def _nav_section(section: Section, index: PurePosixPath | None) -> str:
 def _config(model: SiteModel) -> str:
     nav = [_nav_entry(HOME_TITLE, _toml_string(str(HOME_PAGE)))]
     nav += [_nav_section(project.menu, project.index_path) for project in model.projects]
-    nav.append(_nav_entry("Tags", _toml_string(str(TAGS_PAGE))))
+    nav.append(_nav_entry(TAGS_TITLE, _toml_string(str(TAGS_PAGE))))
     project = (
         "[project]\n"
         f"site_name = {_toml_string(SITE_NAME)}\n"

@@ -2,6 +2,7 @@
 
 import json
 import re
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -10,6 +11,7 @@ from helpers import note, project_file, write
 
 from lantern import space
 from lantern.check import check, folder_tree, load_manifest
+from lantern.site import zensical
 from lantern.site.model import build_model
 from lantern.site.zensical import RenderError, _drop_code_from_search, _prepare_body, render
 
@@ -258,3 +260,14 @@ def test_a_failing_build_raises_with_zensicals_output(tmp_path: Path) -> None:
     assert message.endswith("RuntimeError: Aborted because --strict flag is set\n")
     assert "\x1b" not in message
     assert "Traceback" not in message
+
+
+def test_a_build_that_runs_too_long_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def hang(*args: object, **kwargs: object) -> None:
+        assert kwargs["timeout"] == 7
+        raise subprocess.TimeoutExpired("zensical", 7)
+
+    monkeypatch.setattr(zensical.subprocess, "run", hang)
+    root = write(tmp_path / "space", {})
+    with pytest.raises(RenderError, match=r"zensical build took over 7 s and was stopped"):
+        render(build_model(root, {}), tmp_path / "build", island_class=ISLAND_CLASS, timeout=7)

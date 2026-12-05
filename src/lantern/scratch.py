@@ -82,30 +82,10 @@ def refresh(clone: Clone) -> None:
             _make_again(clone)
     else:
         _make_again(clone)
-    _check_format(clone.path)
+    if problem := space.space_format_problem(clone.path):
+        raise ScratchError(problem)
 
 
 def _make_again(clone: Clone) -> None:
     shutil.rmtree(clone.path, ignore_errors=True)
     clone.clone()
-
-
-def _check_format(top: Path) -> None:
-    meta = top / space.META_FILE
-    try:
-        found = space.read_space_format(meta.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise ScratchError(
-            f"the notes repo has no {space.META_FILE}: create it holding 'format: {space.SPACE_FORMAT}' "
-            "(DESIGN.md §15.3)"
-        ) from None
-    except UnicodeDecodeError:
-        raise ScratchError(f"the notes repo's {space.META_FILE} isn't UTF-8 text") from None
-    except OSError as problem:
-        raise ScratchError(f"the notes repo's {space.META_FILE} can't be read ({problem.strerror})") from None
-    except ValueError as problem:
-        raise ScratchError(f"the notes repo's {space.META_FILE} {problem}") from None
-    if found > space.SPACE_FORMAT:
-        raise ScratchError(
-            f"the notes repo is in format {found}; this lantern knows up to {space.SPACE_FORMAT}: upgrade lantern"
-        )

@@ -1,12 +1,11 @@
 """Publishing against a local bare repo: first publish, removals, ownership, races, ignored files (DESIGN.md §13)."""
 
 import json
-import os
 import re
 from pathlib import Path
 
 import pytest
-from helpers import git, note, project_file, push_from_elsewhere, write
+from helpers import clone_at, git, head_of, note, project_file, push_from_elsewhere, write
 
 from lantern import config, space
 from lantern.check import load_manifest
@@ -39,7 +38,7 @@ def project(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def clone(tmp_path: Path, remote: Path) -> Clone:
-    return Clone(tmp_path / "scratch", str(remote), None, os.environ)
+    return clone_at(tmp_path / "scratch", str(remote))
 
 
 def run(
@@ -85,10 +84,10 @@ def test_first_publish_copies_the_project_and_its_owner_file(
 
 def test_publishing_again_unchanged_does_nothing(project: Path, clone: Clone, remote: Path) -> None:
     run(project, clone)
-    head = git(remote, "rev-parse", "main")
+    head = head_of(remote)
     outcome = run(project, clone)
     assert (outcome.changes.added, outcome.commit) == ((), None)
-    assert git(remote, "rev-parse", "main") == head
+    assert head_of(remote) == head
 
 
 def test_removed_and_changed_files_follow_the_project(
@@ -112,11 +111,11 @@ def test_removed_and_changed_files_follow_the_project(
 
 
 def test_a_dry_run_pushes_nothing(project: Path, clone: Clone, remote: Path) -> None:
-    head = git(remote, "rev-parse", "main")
+    head = head_of(remote)
     outcome = run(project, clone, dry_run=True)
     assert len(outcome.changes.added) == 4
     assert outcome.commit is None
-    assert git(remote, "rev-parse", "main") == head
+    assert head_of(remote) == head
 
 
 def test_errors_in_the_project_stop_before_the_clone(project: Path, clone: Clone) -> None:
@@ -153,13 +152,13 @@ def test_removing_a_note_another_project_links_to_is_refused(
     run(project, clone)
     moon = {"moon/.lantern.json": project_file("Moon"), "moon/x.md": note("[l](../orbit/fetching/limits.md)\n")}
     push_from_elsewhere(remote, tmp_path, moon)
-    head = git(remote, "rev-parse", "main")
+    head = head_of(remote)
     (project / "fetching/limits.md").unlink()
     write(project, {"index.md": note(note_id="A000000001", title="Orbit")})
     outcome = run(project, clone)
     assert outcome.failed
     assert [(str(finding.path), finding.rule) for finding in outcome.findings] == [("moon/x.md", "link")]
-    assert git(remote, "rev-parse", "main") == head
+    assert head_of(remote) == head
 
 
 def test_a_push_refused_because_the_other_machine_pushed_first_is_redone(
@@ -175,7 +174,7 @@ def test_a_push_refused_because_the_other_machine_pushed_first_is_redone(
 
     monkeypatch.setattr(Clone, "push", push_after_the_other_machine)
     outcome = run(project, clone)
-    assert outcome.commit == git(remote, "rev-parse", "main").strip()
+    assert outcome.commit == head_of(remote)
     assert {"moon/x.md", "orbit/index.md"} <= set(remote_files(remote, tmp_path))
 
 
@@ -223,7 +222,7 @@ def test_a_push_the_remote_refuses_is_not_retried(
 
 
 def test_an_unreachable_repo_is_an_error(project: Path, tmp_path: Path, git_home: Path) -> None:
-    clone = Clone(tmp_path / "scratch", str(tmp_path / "missing.git"), None, os.environ)
+    clone = clone_at(tmp_path / "scratch", str(tmp_path / "missing.git"))
     with pytest.raises(GitError, match="git clone failed"):
         run(project, clone)
 
@@ -266,11 +265,11 @@ def test_unpublish_is_refused_while_another_project_links_into_the_folder(
         tmp_path,
         {"moon/.lantern.json": project_file("Moon"), "moon/x.md": note("[l](../orbit/index.md)\n")},
     )
-    head = git(remote, "rev-parse", "main")
+    head = head_of(remote)
     outcome = unpublish("orbit", "7Q2MX9KD4T", clone, load_manifest(), source="abc123")
     assert outcome.failed
     assert [(str(finding.path), finding.rule) for finding in outcome.findings] == [("moon/x.md", "link")]
-    assert git(remote, "rev-parse", "main") == head
+    assert head_of(remote) == head
 
 
 def test_a_publish_shows_its_own_findings_and_errors_anywhere_but_not_other_warnings(

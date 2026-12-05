@@ -12,6 +12,7 @@ from typing import NoReturn, Protocol, TextIO
 
 from lantern import auth, config, git_repo, publish, scaffold, scratch, settings, space
 from lantern.check import Finding, check, error_count, load_manifest, overlay_tree
+from lantern.service import app
 
 JSON_VERSION = 1
 
@@ -95,6 +96,12 @@ def _parser() -> argparse.ArgumentParser:
     setup_parser = commands.add_parser("setup", help="show or set where this machine finds the notes repo and site")
     setup_parser.add_argument("--repo", help="the notes repo's URL")
     setup_parser.add_argument("--site", help="the site's address, for the page links publish prints")
+    serve_parser = commands.add_parser("serve", help="build the site from the notes repo and serve it (the service)")
+    serve_parser.add_argument(
+        "--data", type=Path, default=app.DATA_DIR, help=f"the data folder (default {app.DATA_DIR})"
+    )
+    serve_parser.add_argument("--host", default=app.HOST, help=f"the address to listen on (default {app.HOST})")
+    serve_parser.add_argument("--port", type=_port, default=app.PORT, help=f"the port (default {app.PORT})")
     return parser
 
 
@@ -142,6 +149,9 @@ def main(
                 return _auth(terminal, out=out)
             case "setup":
                 return _setup({name: getattr(args, name) for name in settings.FIELDS}, out=out)
+            case "serve":
+                app.serve(data=args.data, host=args.host, port=args.port, env=env)
+                return Exit.OK
     except auth.AuthError as problem:
         print(f"lantern: {problem}", file=err)
         return Exit.AUTH
@@ -155,6 +165,7 @@ def main(
         scratch.ScratchError,
         git_repo.GitError,
         settings.SettingsError,
+        app.ServiceError,
         _CommandError,
     ) as problem:
         print(f"lantern: {problem}", file=err)
@@ -164,6 +175,17 @@ def main(
         print(f"lantern: {where}{problem.strerror or problem}: fix it, then run the command again", file=err)
         return Exit.ERROR
     raise AssertionError(f"unhandled command {args.command}")
+
+
+def _port(text: str) -> int:
+    """A port number for ``--port``, from 0 (any free port) to 65535."""
+    try:
+        port = int(text)
+    except ValueError:
+        port = -1
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a port: give a number from 0 to 65535")
+    return port
 
 
 def _project(cwd: Path) -> tuple[config.ProjectConfig, dict[PurePosixPath, Path]]:
@@ -362,8 +384,7 @@ def _count(number: int, noun: str) -> str:
 
 def _print_text(findings: list[Finding], source: SourceOf, out: TextIO) -> None:
     for finding in findings:
-        where = source(finding.path) + (f":{finding.line}" if finding.line is not None else "")
-        print(f"{where}: {finding.severity} [{finding.rule}] {finding.message}", file=out)
+        print(finding.headline(source(finding.path)), file=out)
         print(f"  fix: {finding.fix}", file=out)
     errors = error_count(findings)
     warnings = len(findings) - errors

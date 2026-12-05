@@ -33,10 +33,24 @@ class Finding:
     message: str
     fix: str
 
+    def headline(self, file: str) -> str:
+        """The finding in one line, ``<file>:<line>: <severity> [<rule>] <message>``, without its fix.
+
+        Args:
+            file: How to name the file to the reader.
+        """
+        where = file + (f":{self.line}" if self.line is not None else "")
+        return f"{where}: {self.severity} [{self.rule}] {self.message}"
+
+
+def errors(findings: Iterable[Finding]) -> list[Finding]:
+    """The errors among findings, in their order."""
+    return [finding for finding in findings if finding.severity is Severity.ERROR]
+
 
 def error_count(findings: Iterable[Finding]) -> int:
     """Count the errors among findings: any error fails a check."""
-    return sum(finding.severity is Severity.ERROR for finding in findings)
+    return len(errors(findings))
 
 
 def error(path: PurePosixPath, line: int | None, rule: str, message: str, fix: str) -> Finding:

@@ -5,6 +5,7 @@ The token reaches git only through environment variables, as an ``extraHeader`` 
 """
 
 import base64
+import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,6 +14,8 @@ from lantern import settings
 
 TOKEN_ENV = "LANTERN_TOKEN"  # noqa: S105 - the variable's name, not a token
 """Holds the token instead of the machine's token file, when set."""
+SERVICE_TOKEN_FILE = Path("/run/lantern/token")
+"""The service's token, mounted read-only into its container (DESIGN.md §15.1)."""
 GITHUB = "https://github.com/"
 """The only place git sends the token."""
 _TRACING = ("GIT_TRACE", "GIT_CURL_VERBOSE")
@@ -111,3 +114,34 @@ def redact(text: str, token: str | None) -> str:
 def _basic(token: str) -> str:
     """The token as HTTP Basic credentials, the form git sends."""
     return base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
+
+
+class RedactingFilter(logging.Filter):
+    """A log filter that removes the token from every record before it is written."""
+
+    def __init__(self, token: str | None) -> None:
+        """Make the filter.
+
+        Args:
+            token: The token, or None.
+        """
+        super().__init__()
+        self._token = token
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Replace the record's message with its redacted text; never drops a record.
+
+        Args:
+            record: The record about to be written.
+
+        Returns:
+            True.
+        """
+        text = record.getMessage()
+        if record.exc_info:
+            text += "\n" + logging.Formatter().formatException(record.exc_info)
+            record.exc_info = None
+            record.exc_text = None
+        record.msg = redact(text, self._token)
+        record.args = None
+        return True

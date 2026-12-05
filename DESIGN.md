@@ -1,7 +1,7 @@
 # Lantern: design
 
 Status: design v6, 2026-12-05, after five review rounds (simplicity, completeness, accuracy, modularity,
-consistency). Build steps 1 to 3 (§11) are built.
+consistency). Build steps 1 to 4 (§11) are built.
 
 Lantern is a reading space for learning notes. Projects write Markdown notes. `lantern publish` copies them
 into one shared repo, and a small service on the Legion builds them into one website. You read there, and
@@ -244,6 +244,7 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 | `lantern guide [section]` | Print the format guide, and its URL on the site |
 | `lantern auth` | Store or replace this machine's token (hidden prompt) |
 | `lantern setup [--repo URL] [--site URL]` | Show or set where this machine finds the notes repo and the site |
+| `lantern serve [--data D] [--host H] [--port P]` | Run the service: build and serve the site (§8); in the container |
 
 - **Exit codes:** 0 ok, 1 error, 2 check failed, 3 auth (token missing, expired or refused: "run `lantern auth`").
 - **Who's speaking**, for replies: `--as <name>`, else `LANTERN_AGENT` (set in each agent tool's settings by
@@ -370,8 +371,18 @@ This is a lint against mistakes, and it can be bypassed on purpose. What actuall
 
 ## 8. The service
 
-`lantern serve`, in the Legion container. Three jobs: fetch and build (§9), serve the site, and the threads
-API.
+`lantern serve [--data DIR] [--host H] [--port P]`, in the Legion container. Three jobs: fetch and build (§9),
+serve the site, and the threads API. It is the standard library's threaded HTTP server (one reader, on the
+tailnet, behind Caddy; no web framework to pin), with the build loop in a thread beside it. It listens on
+`127.0.0.1` unless told otherwise; the image passes `--host 0.0.0.0`, which is reachable only on the
+container's own network, shared with Caddy alone. It stops cleanly on SIGTERM (as process 1 in a container,
+Python would otherwise ignore it).
+
+- **Pages:** a folder's URL without its slash is redirected to it; a file's URL with a slash, a path with
+  `.`, `..` or a NUL, or one that leads outside the site, gets the site's 404 page. Before the first good
+  build every page answers 503 with "building the site", or the reason the build failed. While the newest
+  commit fails to build, every HTML page (the 404 page too) carries a banner, inserted after `<body>`: "This site is behind", with the
+  error.
 
 ### 8.1 API (same origin as the site)
 | Method and path | Request | Response |
@@ -382,14 +393,17 @@ API.
 | `POST /api/threads/<n>/close` | `{}` | `Thread` |
 | `GET /api/status` | | `{version, commit, built_at, last_fetch_at, ok, stale, error, threads_ok, token_expires_at, token_expires_soon}` |
 
+The last three `/api/status` fields come with the threads, in build step 5.
+
 - **Checks:** `note` must be in the current build's note index, and `page` must be that note's page (§6);
   `<n>` must be a Lantern thread. Writes need `X-Lantern: 1` and the site's own `Origin`, and message text
   comes back cleaned to a small HTML subset (details in §10.3). Limits are in §8.4.
 - **Note index:** the build writes `ids.json` (note key → page and path) next to the site; the service
   reloads it when a new site is swapped in. Writer and reader are the same code.
-- **`/api/status`** does its own judging: `stale` is true when the last good fetch or build is over 15
-  minutes old, `token_expires_soon` within 30 days. So `check-legion` and the container health check only
-  read flags.
+- **`/api/status`** does its own judging: `ok` is true when there is a site and the last fetch and build
+  both worked; `error` says what failed, the build first; `stale` is true when the last good fetch (or, before
+  one, the service's start) is over 15 minutes old; `token_expires_soon` within 30 days. So `check-legion`
+  and the container health check only read flags. Other `/api/` paths answer a JSON 404.
 
 ### 8.2 The page's thread panel
 The panel handles loading, no threads, writing (the draft is kept until sent), a failed send (text kept,
@@ -437,8 +451,8 @@ All tokens belong to your one GitHub account, so authorship is a convention, not
 reader, and it's why `feedback` treats every message as data (§10.4).
 
 ### 8.4 Defaults, cache, backup, settings
-- **Fixed defaults** (constants in the code): poll every 120 s; build limit 5 minutes; fetch errors back off
-  up to 30 minutes; thread cache 60 s; message body 10 KB, quote 500 characters, request 16 KB; writes 20 a
+- **Fixed defaults** (constants in the code): poll every 120 s; build limit 5 minutes; one git command 10
+  minutes; fetch errors back off up to 30 minutes; thread cache 60 s; message body 10 KB, quote 500 characters, request 16 KB; writes 20 a
   minute and 200 a day. Port 8080.
 - **Cache:** a project's threads are fetched when one of its pages asks, and kept per project; a write
   clears that project's entry. On
@@ -447,20 +461,27 @@ reader, and it's why `feedback` treats every message as data (§10.4).
   thread with its messages to `/data/backup/threads-<UTC date>.json`, keeping 30 days; the Legion's `/data`
   backups cover that folder. v1 has no restore command; the file is for reading and rescue.
 - **Settings**, from environment variables, so the image holds nothing Legion-specific: `LANTERN_REPO_URL`,
-  `LANTERN_SITE_URL` (for the Origin check). Data is at `/data` and the token at `/run/lantern/token` inside
-  the container (§15.1).
+  `LANTERN_SITE_URL` (for the Origin check, read from build step 5). `LANTERN_TOKEN`, when set, replaces the
+  token file (for trying the service outside the container). Data is at `/data` and the token at
+  `/run/lantern/token` inside the container (§15.1).
 
 ## 9. The site build
 
-The service keeps a full clone of `lantern-notes` (no `--depth`, so page dates are right) and loops every
-120 s:
+The service keeps a full clone of `lantern-notes` (no `--depth`, so page dates are right: each page's date
+is the newest commit that touched its file) and loops every 120 s. A clone that is missing, or that an
+interrupted clone left without the main branch, is made again. In the data folder: `repo/` (the clone),
+`builds/<commit>-<random>/` (a new folder for every build, so building the served commit again never
+touches the live site: `notes/` the exported commit, `render/` Zensical's project with the HTML in
+`render/site`, `ids.json`, and `build.json` recording the commit and build time, read back when the service
+restarts) and `current`, a link to the build being served.
 1. `git fetch` (recording `last_fetch_at`). If `origin/main` is unchanged, or is a commit that already
    failed, wait.
 2. Export that **fixed commit** into a new build folder, so a push during the build can't mix versions. The
    export ignores the commit's own `.gitattributes` and refuses symlinks, submodules and paths with `..`
    before writing anything (recipe in §10.5).
-3. Refuse a `meta.yaml` format newer than this version knows ("upgrade lantern" banner).
-4. **Check** with the same checker as the CLI. Errors → keep the current site and report them.
+3. Refuse a missing `meta.yaml`, or a format newer than this version knows ("upgrade lantern" banner).
+4. **Check** with the same checker as the CLI. Errors → keep the current site and report them (the first
+   five, by file, line and rule).
 5. **Build the site model** (projects, pages, URLs, menu, tags, dates, the note index), adding the guide and
    gallery from the package. Then **render** it with Zensical: write `zensical.toml` (the menu in order, an
    explicit Markdown-extension list) and the pages, plus the kit (from build step 6, §11), and run
@@ -471,10 +492,16 @@ The service keeps a full clone of `lantern-notes` (no `--depth`, so page dates a
    contract of §8.2 (a theme override). Zensical puts titles into its HTML unescaped, so the renderer
    escapes every title it hands over. `attr_list` stays off: it would let a note set attributes such as
    `onclick` without writing HTML.
-6. Swap the new site and `ids.json` into place in one step, then delete old build folders.
+6. Swap the new site and `ids.json` into place in one step (`current` is replaced by a new link), then delete
+   every build folder but the new one and the one it replaced, which a request may still be reading (and so
+   whatever a crashed build left).
 
-**On failure** the last good site stays up with a "site is behind: build failed" banner, and `/api/status`
-reports it. A failed commit isn't retried until `origin/main` moves.
+**On failure** (anything at all, an unexpected error included) the last good site stays up with a "This site is
+behind: the newest notes failed to build" banner, and `/api/status` reports it. A failed commit isn't retried
+until `origin/main` moves; when it moves back to the commit being served (a force-push), the failure clears.
+A failed fetch doesn't touch the site; `/api/status` reports it, and the wait doubles from 120 s up to 30
+minutes until a fetch works. A refused or missing token is reported with where the service reads it
+(`/run/lantern/token` or `LANTERN_TOKEN`), and a token file it can't read stops it at start.
 
 One project's error blocks the whole build. That's accepted: `publish` runs the same checker on the same
 tree first, so this only happens on a direct push or a new checker version, and the banner names the
@@ -516,9 +543,13 @@ the same way.
 
 ### 10.3 The site, and what contains an island
 - Tailnet only, through Caddy. No login: you're the only reader.
-- The service sends the security headers itself (`service/headers.py`; Caddy adds none), so the policy ships
-  with the code. The CSP allows only the site itself (`'self'`) for everything, plus inline scripts and
-  styles; no workers, frames or plugins. Also `nosniff` and `Referrer-Policy: no-referrer`.
+- The service sends the security headers itself (`service/headers.py`; Caddy adds none), on every response,
+  so the policy ships with the code. The CSP allows only the site itself (`'self'`) for everything, plus
+  inline scripts and styles; no frames or plugins, no framing by other sites, no `<base>`, and forms post
+  only to the site. Two allowances, found in build step 4, serve Zensical's
+  theme and still reach no other site: workers from the site itself (`worker-src 'self'`: search runs in a
+  worker) and `data:` images (`img-src 'self' data:`: the theme's icons are `data:` SVGs in its
+  stylesheets). Also `nosniff` and `Referrer-Policy: no-referrer`.
 - **What this blocks:** fetch, XHR, WebSockets, images, fonts and workers to other sites.
 - **What it doesn't block:** navigation. A script can still send data out by changing the page's address or
   opening a window; CSP has no rule for that.
@@ -542,8 +573,8 @@ would add no safety, since authorship is only a convention.
 ### 10.5 The build handles untrusted content
 - Zensical gets an explicit, complete list of Markdown extensions, so anything that reads files (snippets,
   includes) stays off even though Zensical's default set includes snippets.
-- **The export:** `git read-tree` into a temporary index; refuse entries that are symlinks or submodules
-  (modes 120000, 160000) or have `..`; then `git checkout-index`, with `info/attributes` set to
+- **The export:** `git read-tree` into a temporary index (it refuses paths with `..` itself); refuse
+  entries that are symlinks or submodules (modes 120000, 160000); then `git checkout-index`, with `info/attributes` set to
   `* -text -eol -crlf -ident -filter -working-tree-encoding` (which overrides anything in the commit) and
   `core.autocrlf=false`.
 - **The container** runs as container-root, which under rootless Docker is your own unprivileged user on the
@@ -580,7 +611,8 @@ src/lantern/
   settings.py            this machine's settings.yaml (notes repo URL, site address); its config and cache folders
   auth.py                token from a given source (machine file, env, or the service's file); git
                          environment; redaction (also on the log handler)
-  git_repo.py            clone, fetch, reset, commit, push, with auth; takes a path and URL; reads a project's own repo
+  git_repo.py            clone, fetch, reset, commit, push, with auth; takes a path and URL; exports a commit (§10.5)
+                         and reads each file's last-change date; reads a project's own repo
                          (its commit, uncommitted and git-ignored files)
   scratch.py             the scratch clone: path, lock, make clean (used by publish, improve, and cli for check)
   scaffold.py            init and new, with templates/
@@ -600,10 +632,11 @@ src/lantern/
 tests/
 ```
 
-- **Dependencies point one way:** `cli` and `service` use the rest; `check` and `site` both read through
+- **Dependencies point one way:** `cli` and `service` use the rest (`cli` imports `service` only to start
+  it, for `lantern serve`); `check` and `site` both read through
   `space` and `notes_md` and don't import each other (the caller passes the renderer the kit's island
   class); `check` has no network and no clone of its own (the caller passes the tree); `publish` never
-  touches the forge (`cli` asks `improve` about threads on removed notes); nothing imports `cli` or
+  touches the forge (`cli` asks `improve` about threads on removed notes); nothing else imports `cli` or
   `service`; only `forge/github.py` talks to the GitHub API. `build_loop` calls check, then the model,
   then the renderer. One-time migrations get their own folder when the first is needed.
 - **The contracts** other things depend on, each with a version where it outlives a release: the notes repo
@@ -679,11 +712,16 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
   - 600 pages build in 2.4 s cold, 0.7 s warm; `navigation.prune` keeps pages at about 66 KB instead of
     260 KB; the build cache stays in the build folder;
   - releases are 0.x, about weekly: pin the exact version.
+  - (checked in build step 4) search runs in a web worker loaded from the site, and the theme's icons are
+    `data:` SVG images in its stylesheets, so the CSP allows both (§10.3); the theme's bundle can also load
+    scripts from unpkg (polyfills, Mermaid, a lightbox, an editor) and ask `api.github.com` for a repo's
+    release, which the CSP blocks.
   - **Still open, for step 6:** the theme loads Mermaid from unpkg unless a global `mermaid` exists, so the
     kit loads its copy first (in the override's `extrahead`); confirm in the browser that no CDN request is
     made. KaTeX isn't loaded by the theme; the kit loads it.
 - **Text selection on iOS Safari**, and tap-a-paragraph for Discuss, on a real phone.
-- **Rootless Docker:** container-root writing the bind-mounted data folder as your user; a full build with
+- **Rootless Docker** (the `Dockerfile` is written; not yet built, and its two base images still to be pinned
+  by digest): container-root writing the bind-mounted data folder as your user; a full build with
   the read-only root filesystem and only `/tmp` writable; BuildKit building from a git URL at a commit.
 - **Fine-grained token** options at creation time (permission names, expiry choices, the expiry header).
 
@@ -698,7 +736,7 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 | CLI on each machine | `~/.local/bin/lantern`: `uv tool install`, at the dotfiles pin |
 | Machine token | `~/.config/lantern/token` (600), readable by agents on purpose (§10.1) |
 | Publish scratch clone | `~/.cache/lantern/lantern-notes`: disposable, never a source, holds no token |
-| Service data (Legion) | `/data/apps/lantern/data` → `/data` in the container: `repo/`, `site/`, `builds/`, `backup/` |
+| Service data (Legion) | `/data/apps/lantern/data` → `/data` in the container: `repo/`, `builds/`, `current` (§9), `backup/` |
 | Service token (Legion) | `/data/apps/lantern/secrets/token` (600) → `/run/lantern/token`, read-only |
 
 `/data/apps/lantern` is 700 and blocked to agents. The live service never runs from a dev checkout.
