@@ -1,0 +1,260 @@
+"""The renderer, against real Zensical: real builds of small spaces (DESIGN.md §13)."""
+
+import json
+import re
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+import pytest
+from helpers import note, project_file, write
+
+from lantern import space
+from lantern.check import check, folder_tree, load_manifest
+from lantern.site.model import build_model
+from lantern.site.zensical import RenderError, _drop_code_from_search, _prepare_body, render
+
+ISLAND_CLASS = load_manifest().island_class
+DAY = datetime(2026, 12, 1, tzinfo=UTC)
+
+NOTE_A = """\
+---
+id: A000000001
+title: Merge <b>sort</b>
+summary: How parts & pieces merge.
+tags: [nse, fetching]
+order: 1
+---
+Prose word plughword. See [the other](b.md#second-heading) and [moon](../moon/x.md).
+
+> [!tip]
+> A callout.
+
+```python
+def zorblax(): pass
+```
+
+<details open>
+<summary>More</summary>
+
+Hidden **folded** text.
+
+</details>
+
+<div class="lt-island" id="merge-sim" data-title="Merge sim">
+  <noscript>Fallback xyzzyword.</noscript>
+  <script type="module">
+    const el = lantern.island("merge-sim");
+    if (1 < 2 && el) { el.dataset.x = "<b>"; }
+
+    el.dataset.y = "after a blank line";
+  </script>
+</div>
+
+## Rate limits: NSE & BSE
+
+## Café — déjà vu
+
+## Step 1. Fetch
+
+## Step 1. Fetch
+"""
+
+NOTE_B = note("## Second heading\n\nText.\n", note_id="B000000001", title="Other", extra="tags: [nse]\n")
+MOON_INDEX = note("Welcome.\n", note_id="C000000001", title="Moon home")
+GUIDE_INDEX = note("Guide home.\n", note_id="F000000001", title="Guide")
+GUIDE_STEP = note("A step.\n", note_id="F000000002", title="Step")
+LOOSE_END = note("The end.\n", note_id="F000000003", title="End")
+MOON_X = note("Back to [a](../orbit/a.md).\n", note_id="D000000001", title="X")
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = write(
+        tmp_path_factory.mktemp("space"),
+        {
+            "orbit/.lantern.json": project_file("Orbit <i>"),
+            "orbit/a.md": NOTE_A,
+            "orbit/b.md": NOTE_B,
+            "orbit/assets/d.csv": "a,b\n1,2\n",
+            "orbit/guide/index.md": GUIDE_INDEX,
+            "orbit/guide/step.md": GUIDE_STEP,
+            "orbit/loose/end.md": LOOSE_END,
+            "moon/.lantern.json": project_file("Moon"),
+            "moon/index.md": MOON_INDEX,
+            "moon/x.md": MOON_X,
+        },
+    )
+    tree = folder_tree(root)
+    assert check(tree, tree.paths(), load_manifest()) == []  # the renderer only ever sees checked trees
+    updated = {path: DAY for path in tree.paths() if path.suffix == space.NOTE_SUFFIX}
+    return render(build_model(root, updated), tmp_path_factory.mktemp("out") / "build", island_class=ISLAND_CLASS)
+
+
+def html(site: Path, url: str) -> str:
+    return (site / url.strip("/") / "index.html").read_text(encoding="utf-8")
+
+
+def test_note_pages_follow_the_page_contract(site: Path) -> None:
+    page = html(site, "/orbit/a/")
+    assert '<div data-lantern-note="orbit/A000000001" data-lantern-page="orbit/a">' in page
+    assert "<h1>Merge &lt;b&gt;sort&lt;/b&gt;</h1>" in page
+    assert '<p class="lt-summary">How parts &amp; pieces merge.</p>' in page
+    assert '<time datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>' in page
+    assert not any("data-lantern-note" in html(site, url) for url in ("/", "/orbit/", "/tags/"))
+
+
+def test_titles_are_text_everywhere_zensical_puts_them(site: Path) -> None:
+    page = html(site, "/orbit/a/")
+    assert "<b>sort" not in page
+    assert "Orbit <i>" not in page
+    assert "<title>Merge &lt;b&gt;sort&lt;/b&gt; - Lantern</title>" in page
+    items = json.loads((site / "search.json").read_text(encoding="utf-8"))["items"]
+    assert all("<b>" not in item["title"] and "<i>" not in " ".join(item["path"]) for item in items)
+
+
+def test_neutral_syntax_renders(site: Path) -> None:
+    page = html(site, "/orbit/a/")
+    assert '<div class="admonition tip">' in page
+    assert '<a href="../b/#second-heading">the other</a>' in page
+    assert '<a href="../../moon/x/">moon</a>' in page
+    assert "Hidden <strong>folded</strong> text." in page
+    assert '<a href="../../orbit/a/">a</a>' in html(site, "/moon/x/")
+
+
+def test_islands_pass_through_unchanged(site: Path) -> None:
+    page = html(site, "/orbit/a/")
+    start = NOTE_A.index('<div class="lt-island"')
+    island = NOTE_A[start : NOTE_A.index("</div>", start) + len("</div>")]
+    assert island in page
+
+
+def test_heading_anchors_are_the_ones_space_predicts(site: Path) -> None:
+    found = re.findall(r'<h2 id="([^"]+)"', html(site, "/orbit/a/"))
+    texts = ["Rate limits: NSE & BSE", "Café — déjà vu", "Step 1. Fetch", "Step 1. Fetch"]
+    assert found == space.heading_anchors(texts)
+
+
+def test_search_covers_prose_and_tags_but_not_code_or_islands(site: Path) -> None:
+    items = json.loads((site / "search.json").read_text(encoding="utf-8"))["items"]
+    text = " ".join(item["text"] for item in items)
+    assert "plughword" in text
+    assert "How parts &amp; pieces merge." in text
+    assert "zorblax" not in text
+    assert "xyzzyword" not in text
+    assert next(item for item in items if item["location"] == "orbit/a/")["tags"] == ["nse", "fetching"]
+    assert {"", "tags/"}.isdisjoint(item["location"] for item in items)  # the home and tags pages
+    assert "orbit/" in {item["location"] for item in items}
+
+
+def test_pages_lantern_makes(site: Path) -> None:
+    home = html(site, "/")
+    stamp = '<time datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>'
+    assert f'<a href="orbit/">Orbit &lt;i&gt;</a>: Orbit &lt;i&gt; notes. (5 pages, last update {stamp})' in home
+    assert f'<a href="moon/x/">X</a> in Moon, {stamp}' in home
+    assert "<title>Home - Lantern</title>" in home
+    assert '<a href="moon/">Moon</a>' in home
+    assert '<a href="orbit/a/">Merge &lt;b&gt;sort&lt;/b&gt;</a>' in home
+    orbit = html(site, "/orbit/")
+    assert '<a href="a/">Merge &lt;b&gt;sort&lt;/b&gt;</a>' in orbit
+    assert '<li><a href="guide/">Guide</a>\n<ul>\n<li><a href="guide/step/">Step</a></li>' in orbit
+    assert '<li>loose\n<ul>\n<li><a href="loose/end/">End</a></li>' in orbit
+    assert "Welcome." in html(site, "/moon/")
+    tags = html(site, "/tags/")
+    assert '<h2 id="nse">nse</h2>' in tags
+    assert '<a href="../orbit/b/">Other</a>' in tags
+    assert '<a href="../../tags/#nse" class="md-tag">nse</a>' in html(site, "/orbit/a/")
+
+
+def test_assets_are_copied(site: Path) -> None:
+    assert (site / "orbit/assets/d.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
+
+
+def test_no_tag_loads_anything_from_another_site(site: Path) -> None:
+    # Script text isn't searched: the theme's Mermaid loader is an open item (DESIGN.md §14).
+    for page in site.rglob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        assert not re.search(r"<(?:script|link|img)[^>]+(?:src|href)=\"(?:https?:)?//", text), page
+
+
+def test_small_projects_and_a_space_without_tags(tmp_path: Path) -> None:
+    files = {"one/.lantern.json": project_file("One"), "one/n.md": note(), "none/.lantern.json": project_file("None")}
+    site = render(
+        build_model(write(tmp_path / "space", files), {PurePosixPath("one/n.md"): DAY}),
+        tmp_path / "b",
+        island_class=ISLAND_CLASS,
+    )
+    home = html(site, "/")
+    assert "None notes. (0 pages)" in home
+    assert "One notes. (1 page, last update" in home
+    assert "No page has tags yet." in html(site, "/tags/")
+
+
+def test_empty_space_renders_a_home_page(tmp_path: Path) -> None:
+    root = write(tmp_path / "space", {".lantern/meta.yaml": "format: 1\n"})
+    site = render(build_model(root, {}), tmp_path / "build", island_class=ISLAND_CLASS)
+    assert "Nothing is published yet" in html(site, "/")
+
+
+def test_only_real_details_and_island_openers_are_marked() -> None:
+    body = (
+        "`<details>` in code\n\n<details>\n<summary>S</summary>\n\nx\n\n</details>\n\n"
+        '```html\n<details>\n<div class="lt-island">\n```\n\n'
+        '<div class="lt-island" id="i" data-title="I">\n<div>inner</div>\n</div>\n'
+    )
+    marked = _prepare_body(body, ISLAND_CLASS).splitlines()
+    assert marked[0] == "`<details>` in code"
+    assert marked[2] == "<details markdown>"
+    assert marked[10:12] == ["<details>", '<div class="lt-island">']
+    assert marked[14:16] == ['<div data-search-exclude class="lt-island" id="i" data-title="I">', "<div>inner</div>"]
+
+
+def test_unclosed_details_and_islands_are_still_marked() -> None:
+    # The checker refuses both; marking them anyway keeps the renderer from depending on it.
+    body = '<details>\n<summary>S</summary>\n\n<div class="lt-island" id="i" data-title="I">\n<p>x</p>\n'
+    assert _prepare_body(body, ISLAND_CLASS).splitlines()[0::3] == [
+        "<details markdown>",
+        '<div data-search-exclude class="lt-island" id="i" data-title="I">',
+    ]
+
+
+def test_search_loses_code_blocks_only(tmp_path: Path) -> None:
+    index = tmp_path / "search.json"
+    texts = [
+        "<p>the &lt;pre&gt; tag</p><pre><code>x = 1</code></pre><p>after</p>",
+        "<pretty>kept</pretty> <pre-x>kept too</pre-x> <PRE class=a>gone\nline</PRE> end",
+        "<pre>never closed, kept",
+    ]
+    index.write_text(json.dumps({"items": [{"text": text} for text in texts]}), encoding="utf-8")
+    _drop_code_from_search(index)
+    assert [item["text"] for item in json.loads(index.read_text(encoding="utf-8"))["items"]] == [
+        "<p>the &lt;pre&gt; tag</p> <p>after</p>",
+        "<pretty>kept</pretty> <pre-x>kept too</pre-x>   end",
+        "<pre>never closed, kept",
+    ]
+
+
+def test_every_details_on_a_line_is_marked_once() -> None:
+    assert _prepare_body("<details><summary>a</summary></details> <DETAILS open>\n", ISLAND_CLASS) == (
+        "<details markdown><summary>a</summary></details> <details markdown open>\n"
+    )
+
+
+def test_unusual_titles_make_valid_config(tmp_path: Path) -> None:
+    title = 'Quote " back \\ tab\t and 🚀'
+    root = write(
+        tmp_path / "space", {"orbit/.lantern.json": project_file("Orbit"), "orbit/n.md": note(title=f"'{title}'")}
+    )
+    site = render(build_model(root, {PurePosixPath("orbit/n.md"): DAY}), tmp_path / "build", island_class=ISLAND_CLASS)
+    assert "<h1>Quote &quot; back \\ tab\t and 🚀</h1>" in html(site, "/orbit/n/")
+
+
+def test_a_failing_build_raises_with_zensicals_output(tmp_path: Path) -> None:
+    files = {"orbit/.lantern.json": project_file("Orbit"), "orbit/n.md": note("See [gone](gone.md).\n")}
+    root = write(tmp_path / "space", files)
+    with pytest.raises(RenderError, match=r"(?s)zensical build failed:.*gone\.md") as raised:
+        render(build_model(root, {PurePosixPath("orbit/n.md"): DAY}), tmp_path / "build", island_class=ISLAND_CLASS)
+    message = str(raised.value)
+    assert "page does not exist" in message
+    assert message.endswith("RuntimeError: Aborted because --strict flag is set\n")
+    assert "\x1b" not in message
+    assert "Traceback" not in message

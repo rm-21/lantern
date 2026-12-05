@@ -5,8 +5,8 @@ from pathlib import PurePosixPath
 
 from lantern import space
 from lantern.check.manifest import KitManifest
-from lantern.check.markdown import Document, scan
 from lantern.check.tree import Tree
+from lantern.notes_md import Document, scan
 
 
 @dataclass(frozen=True)

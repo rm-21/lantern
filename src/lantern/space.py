@@ -2,16 +2,17 @@
 
 Every other module asks here; none re-implements a rule from this file. :func:`heading_anchors`
 gives the anchors Zensical makes, so a ``#heading`` link the checker accepts is one the site
-really has; the site's renderer (step 2) will use it too.
+really has.
 """
 
+import json
 import posixpath
 import re
 import secrets
 import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 import yaml
@@ -55,7 +56,9 @@ SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 """Lowercase words joined by single hyphens: project names, tags, note and folder names.
 
 Match it with ``fullmatch``: ``$`` would accept a final newline."""
-RESERVED_NAMES = frozenset({"assets", "tags", "search", "api", "lantern"})
+TAGS_DIR = "tags"
+"""The top-level folder of the site holding Lantern's tags page."""
+RESERVED_NAMES = frozenset({"assets", TAGS_DIR, "search", "api", "lantern"})
 """Top-level folders of the site that a project may not take as its name."""
 
 
@@ -95,6 +98,26 @@ TEXT_SUFFIXES = frozenset({NOTE_SUFFIX, ".svg"}) | DATA_SUFFIXES
 """Files read as UTF-8 text (and scanned for secrets)."""
 MAX_FILE_BYTES = 1_000_000
 MAX_PROJECT_BYTES = 20_000_000
+
+
+def list_files(top: Path) -> dict[PurePosixPath, Path]:
+    """Every file under a folder laid out like the notes repo, by its path in the space.
+
+    Symbolic links are listed, as files, and never followed; ``.git`` folders are skipped.
+
+    Args:
+        top: The folder: a clone, an exported commit, or a project's own folder.
+
+    Returns:
+        Each file's path relative to ``top``, mapped to the file.
+    """
+    files: dict[PurePosixPath, Path] = {}
+    for folder, dirs, names in top.walk():
+        links = [entry for entry in dirs if (folder / entry).is_symlink()]
+        dirs[:] = [entry for entry in dirs if entry not in links and entry != GIT_DIR]
+        for entry in sorted([*names, *links]):
+            files[PurePosixPath((folder / entry).relative_to(top).as_posix())] = folder / entry
+    return files
 
 
 def project_of(path: PurePosixPath) -> str | None:
@@ -157,8 +180,22 @@ def resolve_link(note: PurePosixPath, target: str) -> PurePosixPath | None:
     return PurePosixPath(joined)
 
 
+def page_of(path: PurePosixPath) -> str:
+    """A note's page: its path without ``.md``, e.g. ``orbit/fetching/rate-limits``.
+
+    The page names the note in the page contract and the thread API; an ``index.md`` keeps its
+    ``index``, though its URL is its folder's (:func:`url_of`).
+    """
+    return str(path.with_suffix(""))
+
+
+def note_key(project: str, note_id: str) -> str:
+    """A note's full key, ``<project>/<id>``: what threads attach to."""
+    return f"{project}/{note_id}"
+
+
 def url_of(path: PurePosixPath) -> str:
-    """The URL of a note; an ``index.md`` takes its folder's URL.
+    """The URL of a note; an ``index.md`` takes its folder's URL (the top-level one, ``/``).
 
     Args:
         path: The note's path in the space.
@@ -166,8 +203,53 @@ def url_of(path: PurePosixPath) -> str:
     Returns:
         A site-absolute URL ending in ``/``, e.g. ``/orbit/fetching/rate-limits/``.
     """
-    page = path.parent if path.name == INDEX_NAME else path.with_suffix("")
-    return f"/{page}/"
+    if path.name != INDEX_NAME:
+        return f"/{page_of(path)}/"
+    return "/" if path.parent == PurePosixPath() else f"/{path.parent}/"
+
+
+# ── a project's own file ─────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ProjectInfo:
+    """What ``<project>/.lantern.json`` says about its project.
+
+    Attributes:
+        project_id: The id from the project's ``lantern.yaml``.
+        title: The project's title.
+        summary: One or two sentences about it.
+    """
+
+    project_id: str
+    title: str
+    summary: str
+
+
+def read_project_file(text: str) -> ProjectInfo:
+    """Parse a project's ``.lantern.json``, as ``publish`` writes it.
+
+    Args:
+        text: The file's contents.
+
+    Returns:
+        The project's id, title and summary, the last two stripped of surrounding space.
+
+    Raises:
+        ValueError: When it isn't JSON, or isn't an object with a valid ``project_id`` and non-empty
+            ``title`` and ``summary``.
+    """
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("must be a JSON object")
+    project_id, title, summary = data.get("project_id"), data.get("title"), data.get("summary")
+    if not is_id(project_id):
+        raise ValueError(f"project_id {project_id!r} isn't an id")
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("'title' must be non-empty text")
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError("'summary' must be non-empty text")
+    return ProjectInfo(str(project_id), title.strip(), summary.strip())
 
 
 # ── front matter ─────────────────────────────────────────────────────────────

@@ -11,6 +11,11 @@ dependencies = [
 [project.scripts]
 lantern = "lantern.cli:main_exit"
 
+[project.optional-dependencies]
+serve = [
+    "zensical==0.1.5",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

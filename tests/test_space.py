@@ -105,6 +105,7 @@ def test_read_note_meta_refuses_non_mapping_or_bad_yaml(text: str) -> None:
         ("orbit/fetching/rate-limits.md", "/orbit/fetching/rate-limits/"),
         ("orbit/fetching/index.md", "/orbit/fetching/"),
         ("orbit/index.md", "/orbit/"),
+        ("index.md", "/"),
     ],
 )
 def test_url_of(path: str, url: str) -> None:

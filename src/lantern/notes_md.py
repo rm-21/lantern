@@ -1,4 +1,4 @@
-"""A small Markdown scanner: just enough structure for the checker's rules, with line numbers.
+"""A small Markdown scanner for notes, with line numbers: used by the checker and by the site's renderer.
 
 It finds code fences, islands, headings, callouts, links and images, wiki links and
 inline HTML. Code (fences, code spans), maths and HTML comments are skipped when looking for links
