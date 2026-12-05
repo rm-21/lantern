@@ -1,6 +1,7 @@
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import pytest
+import yaml
 
 from lantern import space
 
@@ -143,3 +144,53 @@ def test_heading_anchors_number_repeats_and_empties() -> None:
         "_1",
         "setup_3",
     ]
+
+
+@pytest.mark.parametrize(
+    ("title", "slug"),
+    [
+        ("Rate limits on the NSE APIs", "rate-limits-on-the-nse-apis"),
+        ("Café — déjà vu!", "cafe-deja-vu"),
+        ("日本", ""),
+        ("word " * 20, "-".join(["word"] * 12)),
+        ("x" * 70, "x" * 60),
+    ],
+)
+def test_file_slug(title: str, slug: str) -> None:
+    assert space.file_slug(title) == slug
+    assert len(space.file_slug(title)) <= space.MAX_FILE_STEM
+
+
+@pytest.mark.parametrize(("text", "found"), [("format: 1\n", 1), ("format: 3\n", 3)])
+def test_space_format(text: str, found: int) -> None:
+    assert space.read_space_format(text) == found
+
+
+@pytest.mark.parametrize("text", ["format: true\n", "format: 0\n", "[]\n", "", "format: [\n"])
+def test_bad_space_format(text: str) -> None:
+    with pytest.raises(ValueError, match=r"format|valid YAML"):
+        space.read_space_format(text)
+
+
+def test_project_file_round_trips() -> None:
+    info = space.ProjectInfo("7Q2MX9KD4T", "Orbit «é»", "Notes.")
+    assert space.read_project_file(space.write_project_file(info)) == info
+
+
+def test_commit_message_ends_with_the_trailers() -> None:
+    assert space.commit_message("orbit: 1 added", "orbit", "abc") == (
+        "orbit: 1 added\n\nLantern-Project: orbit\nLantern-Source: abc\n"
+    )
+
+
+def test_only_space_parses_yaml() -> None:
+    """PyYAML raises ValueError, not YAMLError, on an impossible date: every caller goes through load_yaml."""
+    source = Path(space.__file__).parent
+    callers = [str(f.relative_to(source)) for f in source.rglob("*.py") if "yaml.safe_load(" in f.read_text()]
+    assert callers == ["space.py"]
+
+
+@pytest.mark.parametrize("text", ["when: 2024-13-45\n", "a: [unclosed\n"])
+def test_load_yaml_raises_yaml_errors_only(text: str) -> None:
+    with pytest.raises(yaml.YAMLError):
+        space.load_yaml(text)

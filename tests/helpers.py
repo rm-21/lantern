@@ -1,9 +1,12 @@
 import json
+import subprocess
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
 import pytest
 
+from lantern import space
 from lantern.check import Finding, check, folder_tree, load_manifest
 
 NOTE_ID = "01JF3K8V2M"
@@ -48,3 +51,62 @@ def run(tmp_path: Path) -> Run:
 
 def rules(findings: list[Finding]) -> list[tuple[str, int | None, str]]:
     return [(str(finding.path), finding.line, finding.rule) for finding in findings]
+
+
+def git(cwd: Path, *args: str) -> str:
+    """Run git in a folder and return its output."""
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout  # noqa: S603, S607 - test git calls
+
+
+@pytest.fixture
+def git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home folder and git config of the test's own, with no token in the environment, so the user's stay out."""
+    home = tmp_path / "home"
+    home.mkdir()
+    config = home / ".gitconfig"
+    config.write_text("[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for name in ("LANTERN_TOKEN", "GIT_CONFIG_COUNT"):
+        monkeypatch.delenv(name, raising=False)
+    return home
+
+
+@pytest.fixture
+def remote(tmp_path: Path, git_home: Path) -> Path:
+    """A bare notes repo whose main branch holds one commit with ``.lantern/meta.yaml``."""
+    work = write(tmp_path / "seed", {str(space.META_FILE): f"format: {space.SPACE_FORMAT}\n"})
+    git(work, "init", "--quiet", "--initial-branch", "main")
+    git(work, "add", "--all")
+    git(work, "commit", "--quiet", "-m", "Start the space")
+    bare = tmp_path / "remote.git"
+    git(tmp_path, "clone", "--quiet", "--bare", str(work), str(bare))
+    return bare
+
+
+def folder_tree_check(files: Files) -> list[Finding]:
+    """Check files laid out as a space, with a ``.lantern.json`` for each project."""
+    with tempfile.TemporaryDirectory() as folder:
+        top = write(Path(folder), files)
+        for project in {PurePosixPath(name).parts[0] for name in files}:
+            write(top, {f"{project}/.lantern.json": project_file(project)})
+        tree = folder_tree(top)
+        return check(tree, tree.paths(), load_manifest())
+
+
+def push_from_elsewhere(remote: Path, tmp_path: Path, files: Mapping[str, str | bytes | None]) -> None:
+    """Push a commit from another clone, as the other machine would; a None content deletes the file."""
+    other = tmp_path / "other-machine"
+    if other.exists():
+        git(other, "pull", "--quiet")
+    else:
+        git(tmp_path, "clone", "--quiet", str(remote), str(other))
+    for name, content in files.items():
+        if content is None:
+            (other / name).unlink()
+        else:
+            write(other, {name: content})
+    git(other, "add", "--all")
+    git(other, "commit", "--quiet", "-m", "from the other machine")
+    git(other, "push", "--quiet")

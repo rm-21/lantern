@@ -241,7 +241,7 @@ def _check_url(path: PurePosixPath, line: int, attribute: str, value: str) -> It
 def _check_data_block(note: Note, fence: Fence, schema: DataBlockSchema, context: Context) -> Iterator[Finding]:
     path, line, lang = note.path, fence.line, fence.lang
     try:
-        data = yaml.safe_load("\n".join(fence.content))
+        data = space.load_yaml("\n".join(fence.content))
     except yaml.YAMLError as problem:
         yield error(
             path, line, DATA_RULE, f"this {lang} block isn't valid YAML: {space.yaml_problem(problem)}", "fix the YAML"

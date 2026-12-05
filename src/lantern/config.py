@@ -89,7 +89,7 @@ def load(project_dir: Path) -> ProjectConfig:
     """
     path = project_dir / CONFIG_NAME
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = space.load_yaml(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ConfigError(f"{path} doesn't exist: run `lantern init`") from None
     except UnicodeDecodeError:

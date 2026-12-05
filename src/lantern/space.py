@@ -1,8 +1,9 @@
-"""The notes repo's format: ids, names, front matter, paths, URLs and heading anchors (DESIGN.md §3, §6).
+"""The notes repo's format (DESIGN.md §3, §6).
 
-Every other module asks here; none re-implements a rule from this file. :func:`heading_anchors`
-gives the anchors Zensical makes, so a ``#heading`` link the checker accepts is one the site
-really has.
+Ids, names, front matter, paths, URLs, heading anchors, ``.lantern.json``, ``meta.yaml`` and commit
+trailers live here. Every other module asks here; none re-implements a rule from this file.
+:func:`heading_anchors` gives the anchors Zensical makes, so a ``#heading`` link the checker accepts
+is one the site really has.
 """
 
 import json
@@ -56,9 +57,11 @@ SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 """Lowercase words joined by single hyphens: project names, tags, note and folder names.
 
 Match it with ``fullmatch``: ``$`` would accept a final newline."""
+ASSETS_DIR = "assets"
+"""The folder, at the top of a project, holding its images and data files."""
 TAGS_DIR = "tags"
 """The top-level folder of the site holding Lantern's tags page."""
-RESERVED_NAMES = frozenset({"assets", TAGS_DIR, "search", "api", "lantern"})
+RESERVED_NAMES = frozenset({ASSETS_DIR, TAGS_DIR, "search", "api", "lantern"})
 """Top-level folders of the site that a project may not take as its name."""
 
 
@@ -78,16 +81,44 @@ def name_problem(name: object) -> str | None:
     return None
 
 
+MAX_FILE_STEM = 60
+"""The longest name ``lantern new`` makes from a title, without ``.md``."""
+
+
+def file_slug(title: str) -> str:
+    """Turn a title into a note's file name, without ``.md``.
+
+    Args:
+        title: The note's title.
+
+    Returns:
+        ASCII lowercase words joined by hyphens, at most :data:`MAX_FILE_STEM` characters: cut
+        after a whole word, or inside the first word when it alone is longer; empty when the title
+        has no ASCII letters or digits.
+    """
+    ascii_text = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    words = re.findall(r"[a-z0-9]+", ascii_text.lower())
+    slug = ""
+    for word in words:
+        longer = f"{slug}-{word}" if slug else word
+        if len(longer) > MAX_FILE_STEM:
+            return slug or word[:MAX_FILE_STEM]
+        slug = longer
+    return slug
+
+
 # ── the notes repo's layout ──────────────────────────────────────────────────
 
 META_DIR = ".lantern"
 """The top-level folder holding the space's own files (``meta.yaml``)."""
+META_FILE = PurePosixPath(META_DIR, "meta.yaml")
+"""The space's own file, holding ``format: <SPACE_FORMAT>``."""
+SPACE_FORMAT = 1
+"""The newest space format this version of Lantern reads and writes."""
 GIT_DIR = ".git"
 """Skipped at any depth when listing a project's or the space's files."""
 PROJECT_FILE = ".lantern.json"
 """The file in each project folder naming the project that owns it."""
-ASSETS_DIR = "assets"
-"""The folder, at the top of a project, holding its images and data files."""
 NOTE_SUFFIX = ".md"
 INDEX_NAME = "index.md"
 """A note with this name introduces its folder and takes the folder's URL."""
@@ -252,6 +283,68 @@ def read_project_file(text: str) -> ProjectInfo:
     return ProjectInfo(str(project_id), title.strip(), summary.strip())
 
 
+def write_project_file(info: ProjectInfo) -> str:
+    """Write a project's ``.lantern.json``, as :func:`read_project_file` reads it.
+
+    Args:
+        info: The project's id, title and summary.
+
+    Returns:
+        The file's text: a JSON object, indented, ending in a newline.
+    """
+    fields = {"project_id": info.project_id, "title": info.title, "summary": info.summary}
+    return json.dumps(fields, indent=2, ensure_ascii=False) + "\n"
+
+
+# ── the space's meta.yaml ────────────────────────────────────────────────────
+
+
+def read_space_format(text: str) -> int:
+    """Read the format number from ``.lantern/meta.yaml``.
+
+    Args:
+        text: The file's contents.
+
+    Returns:
+        The format, a whole number of 1 or more.
+
+    Raises:
+        ValueError: When the file isn't YAML holding ``format: <number>``.
+    """
+    try:
+        data = load_yaml(text)
+    except yaml.YAMLError as error:
+        raise ValueError(f"isn't valid YAML: {yaml_problem(error)}") from None
+    number = data.get("format") if isinstance(data, Mapping) else None
+    if type(number) is not int or number < 1:  # not True, which equals 1
+        raise ValueError(f"must hold 'format: <number>', e.g. 'format: {SPACE_FORMAT}'")
+    return number
+
+
+# ── commit messages ──────────────────────────────────────────────────────────
+
+PROJECT_TRAILER = "Lantern-Project"
+"""The commit trailer naming the project a publish changed."""
+SOURCE_TRAILER = "Lantern-Source"
+"""The commit trailer holding the project commit a publish came from."""
+UNCOMMITTED_SOURCE = "uncommitted"
+"""The ``Lantern-Source`` of a publish whose project files aren't all committed."""
+
+
+def commit_message(subject: str, project: str, source: str) -> str:
+    """Write a ``lantern-notes`` commit message: the subject, then the trailers (DESIGN.md §3.3).
+
+    Args:
+        subject: The first line, e.g. ``orbit: 2 changed, 1 added``.
+        project: The project's name.
+        source: The project's commit, or :data:`UNCOMMITTED_SOURCE`.
+
+    Returns:
+        The message, ending in a newline.
+    """
+    return f"{subject}\n\n{PROJECT_TRAILER}: {project}\n{SOURCE_TRAILER}: {source}\n"
+
+
 # ── front matter ─────────────────────────────────────────────────────────────
 
 FRONT_MATTER_FENCE = "---"
@@ -367,6 +460,25 @@ UNCLOSED_FRONT_MATTER = FieldProblem(
 )
 
 
+def load_yaml(text: str) -> object:
+    """Parse YAML text with PyYAML's safe loader; every parse of Lantern's YAML goes through here.
+
+    Args:
+        text: The YAML.
+
+    Returns:
+        What it holds.
+
+    Raises:
+        yaml.YAMLError: When it isn't valid YAML, an impossible date (``2024-13-45``) included,
+            which PyYAML reports as a ValueError.
+    """
+    try:
+        return yaml.safe_load(text)
+    except ValueError as error:
+        raise yaml.YAMLError(str(error)) from error
+
+
 def yaml_problem(error: yaml.YAMLError) -> str:
     """Describe a YAML error in one line, e.g. "expected a ']' (line 3)".
 
@@ -392,7 +504,7 @@ def read_note_meta(text: str) -> tuple[NoteMeta | None, list[FieldProblem]]:
         The meta (None if any problem was found) and every problem found.
     """
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text)
     except yaml.YAMLError as error:
         return None, [
             FieldProblem(None, f"front matter isn't valid YAML: {yaml_problem(error)}", "fix the YAML syntax")

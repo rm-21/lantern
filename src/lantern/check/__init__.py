@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 from lantern import space
 from lantern.check import body, files, frontmatter, html_islands, links, secrets
 from lantern.check.context import Context
-from lantern.check.findings import Finding, Severity
+from lantern.check.findings import Finding, Severity, error_count
 from lantern.check.manifest import KitManifest, load_manifest
 from lantern.check.tree import Tree, folder_tree, overlay_tree
 
@@ -22,6 +22,7 @@ __all__ = [
     "Severity",
     "Tree",
     "check",
+    "error_count",
     "folder_tree",
     "load_manifest",
     "overlay_tree",
