@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from lantern import settings, space
-from lantern.git_repo import Clone, GitError
+from lantern.git_repo import BRANCH, Clone, GitError
 
 LOCK_WAIT_SECONDS = 60.0
 _LEFTOVERS = ("index.lock", "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD")
@@ -72,7 +72,8 @@ def refresh(clone: Clone) -> None:
     Raises:
         AuthError: GitHub refused the token.
         GitError: The repo can't be reached or cloned.
-        ScratchError: The space's format is newer than this Lantern, or its ``meta.yaml`` is bad.
+        ScratchError: The repo has no main branch yet, the space's format is newer than this Lantern, or its
+            ``meta.yaml`` is bad.
     """
     git_dir = clone.path / space.GIT_DIR
     if git_dir.is_dir() and not any((git_dir / name).exists() for name in _LEFTOVERS):
@@ -88,4 +89,16 @@ def refresh(clone: Clone) -> None:
 
 def _make_again(clone: Clone) -> None:
     shutil.rmtree(clone.path, ignore_errors=True)
-    clone.clone()
+    try:
+        clone.clone()
+    except GitError as failed:
+        try:
+            empty = not clone.remote_has_branch()
+        except GitError:
+            raise failed from None  # not reached at all: the clone's own error says so
+        if empty:  # reached, but empty: say how to start it, not that git failed
+            raise ScratchError(
+                f"the notes repo {clone.url} has no {BRANCH} branch yet (a new repo has none): give it a first "
+                f"commit on {BRANCH} holding {space.META_FILE} with 'format: {space.SPACE_FORMAT}' (DESIGN.md §15.3)"
+            ) from None
+        raise

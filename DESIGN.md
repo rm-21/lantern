@@ -131,7 +131,8 @@ fresh `id`, plus the suggested sections. It refuses to overwrite a file or to wr
 1. **Check the project** alone (fast errors stop here).
 2. **Refresh the scratch clone** (`~/.cache/lantern/lantern-notes`): lock it, then make it exactly
    `origin/main`, cloning if missing. It's disposable, so any leftover state is simply thrown away. Refuse if
-   its `meta.yaml` is missing or unreadable, or its format is newer than this CLI knows ("upgrade lantern").
+   its `meta.yaml` is missing or unreadable, or its format is newer than this CLI knows ("upgrade lantern"),
+   or the repo has no `main` branch yet (a new, empty repo: give it the first commit of §15.3).
 3. **Ownership:** `<name>/.lantern.json` must hold this `project_id`, or be absent. Otherwise refuse
    ("`<name>` belongs to another project").
 4. **Sync and check again:** make `<name>/` match the file list exactly (add, update, remove), write

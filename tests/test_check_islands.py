@@ -198,8 +198,24 @@ def test_data_blocks(run: Run) -> None:
         (12, "unknown field 'colour'"),
         (17, "data blocks can't contain HTML"),
         (17, "give exactly one of 'data' or 'file'"),
-        (24, "file assets/gone.csv must be a .csv or .json file in this project's assets/ folder"),
+        (24, "file assets/gone.csv doesn't exist"),
         (29, "this lantern-chart block isn't valid YAML: expected the node content, but found '<stream end>' (line 1)"),
+    ]
+
+
+def test_a_missing_chart_file_hints_at_include_and_a_misplaced_one_says_where_it_belongs(run: Run) -> None:
+    body = "```lantern-chart\ntype: bar\nfile: assets/d.csv\n```\n\n```lantern-chart\ntype: bar\nfile: d.csv\n```\n"
+    found = run({"orbit/a.md": note(body), "orbit/d.csv": "a,b\n1,2\n"})
+    assert [(finding.message, finding.fix) for finding in found if finding.rule == "data-block"] == [
+        (
+            "lantern-chart: file assets/d.csv doesn't exist",
+            "fix the path, which is relative to this note; if the file is there, lantern.yaml's include must "
+            "cover it ('assets/**' for the assets folder)",
+        ),
+        (
+            "lantern-chart: file d.csv must be a .csv or .json file in this project's assets/ folder",
+            "fix the path; it is relative to this note",
+        ),
     ]
 
 

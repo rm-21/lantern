@@ -5,7 +5,7 @@ from urllib.parse import unquote
 
 from lantern import space
 from lantern.check.context import Context, Note
-from lantern.check.findings import Finding, error, warning
+from lantern.check.findings import ASSET_NOT_INCLUDED, NOT_INCLUDED, Finding, error, warning
 from lantern.notes_md import Link
 
 _EXTERNAL_SCHEMES = ("http", "https", "mailto")
@@ -71,7 +71,7 @@ def _check_image(note: Note, link: Link, context: Context) -> Iterator[Finding]:
             link.line,
             "image",
             f"image {link.target} doesn't exist",
-            "fix the path; it is relative to this note",
+            f"fix the path, which is relative to this note; {ASSET_NOT_INCLUDED}",
         )
 
 
@@ -139,7 +139,7 @@ def _check_link(note: Note, link: Link, context: Context) -> Iterator[Finding]:
                 link.line,
                 "link",
                 f"link to {target}: {path} doesn't exist",
-                "fix the path; it is relative to this note and points at the .md file",
+                f"fix the path, which is relative to this note and points at the .md file; {NOT_INCLUDED}",
             )
         return
     if fragment and path.suffix == space.NOTE_SUFFIX:

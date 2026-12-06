@@ -6,6 +6,7 @@ import pytest
 from helpers import clone_at, git, head_of, push_from_elsewhere
 
 from lantern import scratch
+from lantern.git_repo import Clone, GitError
 
 
 def test_the_lock_gives_up_after_its_wait(tmp_path: Path) -> None:
@@ -63,4 +64,30 @@ def test_a_space_this_lantern_cant_read_is_refused(
 ) -> None:
     push_from_elsewhere(remote, tmp_path, {".lantern/meta.yaml": meta})
     with pytest.raises(scratch.ScratchError, match=message):
+        scratch.refresh(clone_at(tmp_path / "scratch", str(remote)))
+
+
+@pytest.mark.parametrize("branch", [None, "feature/main"], ids=["empty", "only-a-branch-ending-in-main"])
+def test_a_notes_repo_without_main_is_refused_with_how_to_start_it(
+    tmp_path: Path, git_home: Path, branch: str | None
+) -> None:
+    empty = tmp_path / "empty.git"
+    git(tmp_path, "init", "--quiet", "--bare", str(empty))
+    if branch:
+        work = tmp_path / "work"
+        git(tmp_path, "init", "--quiet", str(work))
+        git(work, "commit", "--quiet", "--allow-empty", "-m", "start")
+        git(work, "push", "--quiet", str(empty), f"HEAD:refs/heads/{branch}")
+    with pytest.raises(scratch.ScratchError, match=r"has no main branch yet.*\.lantern/meta\.yaml with 'format: 1'"):
+        scratch.refresh(clone_at(tmp_path / "scratch", str(empty)))
+
+
+def test_a_failed_clone_of_a_repo_with_main_keeps_gits_error(
+    tmp_path: Path, remote: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Clone) -> None:
+        raise GitError("git clone failed: the disk is full")
+
+    monkeypatch.setattr(Clone, "clone", fail)
+    with pytest.raises(GitError, match="the disk is full"):
         scratch.refresh(clone_at(tmp_path / "scratch", str(remote)))

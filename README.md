@@ -13,6 +13,8 @@ In a project:
   takes a project out.
 
 Once per machine: `lantern setup --repo <notes repo URL> [--site <site URL>]`, then `lantern auth`.
+The notes repo needs a first commit on `main` holding `.lantern/meta.yaml` with `format: 1`
+(DESIGN.md §15.3); publishing to an empty repo stops and says so.
 
 The service (on the Legion, in its container): `lantern serve [--data DIR] [--host H] [--port P]` fetches the
 notes repo named by `LANTERN_REPO_URL` every 2 minutes, builds each new commit into the site and serves it with

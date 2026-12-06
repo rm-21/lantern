@@ -60,13 +60,17 @@ def test_images(run: Run) -> None:
         "orbit/assets/d.csv": "a\n",
         "moon/assets/m.png": PNG,
     }
-    assert rules(run(files, scope=["orbit/fetching/a.md"])) == [
+    found = run(files, scope=["orbit/fetching/a.md"])
+    assert rules(found) == [
         ("orbit/fetching/a.md", 6, "image"),
         ("orbit/fetching/a.md", 6, "image"),
         ("orbit/fetching/a.md", 7, "image"),
         ("orbit/fetching/a.md", 7, "image"),
         ("orbit/fetching/a.md", 7, "image"),
     ]
+    gone = next(finding for finding in found if "gone.png" in finding.message)
+    assert gone.message == "image ../assets/gone.png doesn't exist"
+    assert "include must cover it ('assets/**'" in gone.fix
 
 
 def test_wiki_links(run: Run) -> None:

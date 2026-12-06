@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 
+from lantern.space import ASSETS_DIR
+
 
 class Severity(StrEnum):
     """How bad a finding is: errors fail the check, warnings don't."""
@@ -65,3 +67,7 @@ def warning(path: PurePosixPath, line: int | None, rule: str, message: str, fix:
 
 ISLANDS_GUIDE = "see `lantern guide islands`"
 """The fix text's pointer to the islands guide."""
+NOT_INCLUDED = "if the file is there, lantern.yaml's include must cover it"
+"""The fix text's second half when a linked file is missing: only what ``include`` matches is published."""
+ASSET_NOT_INCLUDED = f"{NOT_INCLUDED} ('{ASSETS_DIR}/**' for the {ASSETS_DIR} folder)"
+"""The same, when a linked asset (an image, a chart's data) is missing."""

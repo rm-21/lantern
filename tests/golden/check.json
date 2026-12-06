@@ -36,7 +36,7 @@
       "rule": "link",
       "severity": "error",
       "message": "link to gone.md: orbit/fetching/gone.md doesn't exist",
-      "fix": "fix the path; it is relative to this note and points at the .md file"
+      "fix": "fix the path, which is relative to this note and points at the .md file; if the file is there, lantern.yaml's include must cover it"
     }
   ]
 }
