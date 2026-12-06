@@ -3,15 +3,16 @@
 It knows nothing about the renderer. ``build_model`` reads the tree once; the renderer turns the
 model into pages. The model also writes and loads the note index, ``ids.json``, which the service
 uses to check that a thread names a real note and its page.
+:func:`note_chart` reads a note's chart block and its data file, for the page and the file to share alike.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from lantern import space
+from lantern import chart, notes_md, space
 
 RECENT_PAGES = 10
 """How many recently updated pages the home page lists."""
@@ -282,3 +283,42 @@ def load_note_index(file: Path) -> dict[str, NoteEntry]:
     """
     data = json.loads(file.read_text(encoding="utf-8"))
     return {key: NoteEntry(entry["page"], entry["path"]) for key, entry in data.items()}
+
+
+def _data_files(root: Path) -> Callable[[PurePosixPath], str | None]:
+    """A reader of data files, for :func:`lantern.chart.read_block`, from a folder laid out like the space.
+
+    Args:
+        root: The folder.
+
+    Returns:
+        A function giving a file's text by its path in the space; None when it is missing or isn't UTF-8.
+    """
+
+    def read(path: PurePosixPath) -> str | None:
+        try:
+            return (root / path).read_text(encoding="utf-8")
+        except OSError, UnicodeDecodeError:
+            return None
+
+    return read
+
+
+def note_chart(fence: notes_md.Fence, path: PurePosixPath, root: Path) -> chart.Chart:
+    """A note's chart block, read as the page and the file to share both show it.
+
+    Args:
+        fence: The block.
+        path: The note's file in the space, which the chart's data file is relative to.
+        root: The space's folder, holding the data files.
+
+    Returns:
+        The chart.
+
+    Raises:
+        ValueError: When the block can't be read (``lantern check`` reports it first), naming the note and line.
+    """
+    try:
+        return chart.read_block("\n".join(fence.content), path, _data_files(root))
+    except chart.ChartError as problem:
+        raise ValueError(f"{path}, line {fence.line}: {problem}") from None

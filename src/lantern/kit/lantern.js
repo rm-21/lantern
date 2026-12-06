@@ -9,7 +9,13 @@
 // pages that have either, a chart's marks and an island's shapes are redrawn as pencil sketches.
 // Without it they are drawn plain. The logo's flame burns while the reader is active (watchIdle) and
 // flickers in bursts (flicker).
+//
+// On the home page it starts the lists' controls (home.js); on a note page, the Share link
+// (share.js). On every page it has the site saved on the device, for reading offline
+// (keepOfflineCopy, DESIGN.md §3.4).
 
+import { startHome } from "./home.js";
+import { startShare } from "./share.js";
 import { startThreads } from "./threads.js";
 
 const changeEvent = "lantern:change";
@@ -601,6 +607,25 @@ function flicker() {
   flickerTimer = setTimeout(flicker, FLICKER_FOR + FLICKER_EVERY + Math.random() * FLICKER_SPREAD);
 }
 
+/**
+ * Have the service worker (offline.js, at the top of the site) keep a copy of the site, asked on
+ * each visit while the site can be reached; it saves only a version it doesn't have. Where the browser has no service workers, or won't
+ * register one (a plain-HTTP address other than this machine's), pages are read as before.
+ */
+function keepOfflineCopy() {
+  if (!("serviceWorker" in navigator)) return;
+  const fromCopy = document.querySelector(".lt-offline") !== null; // this page is the copy: the site can't be reached
+  navigator.serviceWorker
+    .register(new URL("../../offline.js", import.meta.url))
+    .then(() => navigator.serviceWorker.ready)
+    .then((registration) => {
+      if (!fromCopy) registration.active.postMessage("save");
+    })
+    .catch(() => {});
+}
+
+keepOfflineCopy();
+startShare();
 watchIdle();
 flicker();
 document.addEventListener("pointerover", (event) => {
@@ -612,5 +637,7 @@ markDrawings();
 renderMath();
 drawCharts();
 localDates();
+const projects = document.querySelector(".md-typeset ul.lt-projects");
+if (projects !== null) startHome(projects);
 const note = document.querySelector("[data-lantern-note]");
 if (note !== null) startThreads(note);

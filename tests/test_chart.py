@@ -61,6 +61,29 @@ def test_a_csv_cell_that_isnt_a_finite_plain_decimal_is_refused(cell: str) -> No
         read_chart({"type": "line", "file": "x"}, (CSV, f"hour,GET\n1,{cell}\n"))
 
 
+@pytest.mark.parametrize(
+    ("spec", "head", "rows"),
+    [
+        ({"type": "bar", "data": [["a", 1.0], ["b", 2.5]]}, ("x", "Values"), (("a", "1"), ("b", "2.5"))),
+        (
+            {
+                "type": "line",
+                "data": [{"t": 1.0, "up": 3, "down": None}, {"t": 2.5, "up": 4, "down": 1}],
+                "x": {"label": "T"},
+            },
+            ("T", "up", "down"),
+            (("1.0", "3", ""), ("2.5", "4", "1")),  # a line's x is a category, kept as written
+        ),
+        ({"type": "scatter", "data": [[1.0, 2], [2.5, 3]]}, ("x", "Values"), (("1", "2"), ("2.5", "3"))),
+    ],
+    ids=["named x, numbers whole and not", "labelled x, several series, a gap", "numbers on x"],
+)
+def test_a_chart_is_a_table_of_its_data(
+    spec: dict[str, object], head: tuple[str, ...], rows: tuple[tuple[str, ...], ...]
+) -> None:
+    assert read_chart(spec, None).table() == (head, rows)
+
+
 def test_a_chart_is_written_as_the_json_document_lantern_js_reads() -> None:
     drawn = read_chart({"type": "bar", "data": [["a", 1]], "x": {"label": "X"}}, None)
     assert drawn.document() == {

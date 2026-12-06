@@ -72,6 +72,24 @@ body[data-md-color-scheme="slate"][data-md-color-primary] {
   color: var(--lt-text);
 }
 
+/* A note's Share link (lantern.js), at the top right of the page. */
+.md-typeset a.lt-share {
+  display: inline-flex;
+  align-items: center;
+  float: right;
+  color: var(--lt-text);
+  margin: 0.35rem 0 0.5rem 1rem;
+  text-decoration: none;
+}
+
+/* The note the service worker puts on a page read from the copy saved on the device (offline.js). */
+.lt-offline {
+  padding: 0.6em 1em;
+  background: var(--lt-wash-strong);
+  color: var(--lt-text);
+  font-size: 13px;
+}
+
 /* ── header: the logo, search in the middle, the light and dark toggle ─────── */
 
 .md-header {
@@ -820,7 +838,105 @@ body[data-md-color-scheme] .md-typeset h2.lt-label {
   letter-spacing: 0.02em;
 }
 
+.md-typeset .lt-projects .lt-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; /* a long description stays two lines; the project page has it whole */
+}
+
+.md-typeset :is(.lt-projects, .lt-recent) > li[hidden] {
+  display: none;
+}
+
+/* The home page's controls (home.js): a section folds under its heading; a long projects list has a
+   filter, a sort and a button for the rest; recent pages are grouped by day. */
+.md-typeset h2.lt-label .lt-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.md-typeset h2.lt-label .lt-fold::after {
+  content: "";
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-0.15em) rotate(45deg);
+  transition: transform var(--lt-quick);
+}
+
+.md-typeset h2.lt-label .lt-fold[aria-expanded="false"]::after {
+  transform: rotate(-45deg);
+}
+
+.md-typeset h2.lt-label .lt-fold:hover {
+  color: var(--lt-text);
+}
+
+.md-typeset .lt-list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.9rem 0 0.2rem;
+}
+
+.md-typeset .lt-list-tools :is(input, select) {
+  min-height: 2.2rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--lt-border);
+  border-radius: 6px;
+  background: var(--lt-surface);
+  color: var(--lt-text);
+  font-family: var(--lt-font-mono);
+  font-size: 13px;
+}
+
+.md-typeset .lt-list-tools input {
+  flex: 1 1 14rem;
+}
+
+.md-typeset .lt-list-tools :is(input, select):focus-visible {
+  outline: 2px solid var(--lt-accent);
+  outline-offset: 1px;
+}
+
+.md-typeset .lt-list-note {
+  margin: 0.6rem 0 0;
+  color: var(--lt-muted);
+  font-family: var(--lt-font-mono);
+  font-size: 13px;
+}
+
+.md-typeset .lt-list-note:empty {
+  display: none;
+}
+
+.md-typeset .lt-more {
+  margin: 0.4rem 0 1rem;
+}
+
+body[data-md-color-scheme] .md-typeset h3.lt-group {
+  margin: 1.2rem 0 0;
+  color: var(--lt-faint);
+  font-family: var(--lt-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .md-typeset ul.lt-recent {
+  margin-top: 0.2rem;
   margin-bottom: 1.5rem;
 }
 
@@ -988,6 +1104,11 @@ body[data-md-color-scheme] .md-typeset h2.lt-label {
 
   [dir] .md-typeset details > summary {
     font-size: 15px;
+  }
+
+  /* 16px, or a phone zooms in on the filter as it takes focus. */
+  .md-typeset .lt-list-tools :is(input, select) {
+    font-size: 16px;
   }
 
   /* A project is its name over its description; an update is its title over its date and project. */

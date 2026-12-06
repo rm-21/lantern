@@ -17,7 +17,11 @@ predicts. The renderer adds only what it can't:
   logo and the tab's icon and title, and the kit: ``lantern.css``, ``site.css`` and ``lantern.js``
   on every page, and the vendored Mermaid, KaTeX, Chart.js and rough.js only on the pages that use
   them;
-- the kit's files under ``/lantern/kit/``;
+- the kit's files under ``/lantern/kit/``, but for its service worker, which goes at the top so it
+  answers for every page;
+- ``offline.json`` at the top, written after the build: the list of the site's files that the
+  worker keeps a copy of for reading offline (DESIGN.md §3.4);
+- each note's Markdown to share, ``note.md`` in its page's folder, behind the page's Share button;
 - each ``lantern-chart`` block as the chart's element, its data (from the block or its data file)
   inlined as JSON for ``lantern.js`` to draw, with a table of it for readers without scripts.
 
@@ -27,6 +31,7 @@ Lantern makes. The extension list is explicit and leaves out ``attr_list``, whic
 set attributes such as ``onclick`` without HTML.
 """
 
+import hashlib
 import html
 import json
 import posixpath
@@ -38,11 +43,13 @@ from datetime import datetime
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 import yaml
 
 from lantern import chart, notes_md, space
-from lantern.site.model import Page, Project, Section, SiteModel
+from lantern.site import share
+from lantern.site.model import Page, Project, Section, SiteModel, note_chart
 
 SITE_NAME = "Lantern"
 HOME_PAGE = PurePosixPath(space.INDEX_NAME)
@@ -53,10 +60,22 @@ DOCS_DIR = "docs"
 OVERRIDES_DIR = "overrides"
 SITE_DIR = "site"
 SEARCH_INDEX = "search.json"
+PAGE_FILE = "index.html"
+"""The file Zensical writes each page to, in the page's own folder."""
 KIT_DIR = PurePosixPath(space.LANTERN_DIR, "kit")
 """Where the kit's files are served from, under the site's own folder."""
 KIT_SOURCES = frozenset({"manifest.json"})
 """The kit's files that the site doesn't serve: the checker's contract. It serves the rest."""
+SHARE_FILE = "note.md"
+"""Each note page's Markdown to share (:mod:`lantern.site.share`), in the page's own folder."""
+OFFLINE_WORKER = "offline.js"
+"""The kit's service worker, served at the top of the site, where it answers for every page."""
+OFFLINE_LIST = "offline.json"
+"""The list of the site's files the worker saves, at the top of the site."""
+UNLISTED = frozenset({OFFLINE_WORKER, OFFLINE_LIST})
+"""The site's files the offline list leaves out: the browser keeps the worker; the list changes every version."""
+_URL_PATH_SAFE = "/!$&'()*+,;=:@[]~"
+"""What a browser leaves as written in a URL's path; the list encodes the rest, so its URLs are the browser's."""
 
 # Markdown extensions, in Zensical's TOML. The list replaces Zensical's defaults (§14); Zensical
 # adds ``tables`` itself, and ``toc`` whether listed or not.
@@ -150,7 +169,9 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
     for entry in kit.iterdir():
         if entry.name in KIT_SOURCES:
             continue
-        if entry.is_dir():
+        if entry.name == OFFLINE_WORKER:
+            _write_bytes(docs / OFFLINE_WORKER, entry.read_bytes())
+        elif entry.is_dir():
             _copy_tree(entry, docs / KIT_DIR / entry.name)
         else:
             _write_bytes(docs / KIT_DIR / entry.name, entry.read_bytes())
@@ -184,7 +205,29 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
         raise RenderError(f"zensical build failed:\n{output}")
     site = out / SITE_DIR
     _clean_search(site / SEARCH_INDEX)
+    for project in model.projects:
+        for page in project.pages:
+            target = site / page.url.strip("/") / SHARE_FILE
+            target.write_text(share.note_markdown(page, island_class, model.root), encoding="utf-8")
+    _list_for_offline(site)
     return site
+
+
+def _list_for_offline(site: Path) -> None:
+    """Write ``offline.json``: each of the site's files by its URL, with a hash of it, and a version of the whole.
+
+    A page (``index.html``) is listed by its folder's URL, the one it is read at; a URL is
+    percent-encoded, as a name may hold ``#`` or ``?``. The files in :data:`UNLISTED` aren't listed.
+    """
+    files = {}
+    for path in sorted(site.rglob("*")):
+        relative = path.relative_to(site).as_posix()
+        if not path.is_file() or relative in UNLISTED:
+            continue
+        url = quote(relative.removesuffix(PAGE_FILE) if path.name == PAGE_FILE else relative, safe=_URL_PATH_SAFE)
+        files[url] = hashlib.sha256(path.read_bytes()).hexdigest()[:32]
+    version = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:32]
+    (site / OFFLINE_LIST).write_text(json.dumps({"version": version, "files": files}), encoding="utf-8")
 
 
 def _copy_tree(source: Traversable, target: Path) -> None:
@@ -222,6 +265,7 @@ def _note_page(page: Page, island_class: str, root: Path) -> str:
         lantern_note=page.key,
         lantern_page=page.page,
         lantern_updated=page.updated.isoformat(),
+        lantern_share=f"{PurePosixPath(page.url).name}.md",  # the name it downloads as
     )
     summary = f'<p class="lt-summary">{html.escape(page.meta.summary)}</p>\n\n'
     return front + summary + _prepare_body(page.body, island_class, page.path, root)
@@ -252,10 +296,7 @@ def _prepare_body(body: str, island_class: str, path: PurePosixPath, root: Path)
 
 def _chart_html(fence: notes_md.Fence, path: PurePosixPath, root: Path) -> str:
     """A chart block as one line of HTML: the figure ``lantern.js`` draws in, its data, and a table of it."""
-    try:
-        drawn = chart.read_block("\n".join(fence.content), path, lambda target: _read_text(root / target))
-    except chart.ChartError as problem:
-        raise ValueError(f"{path}, line {fence.line}: {problem}") from None
+    drawn = note_chart(fence, path, root)
     data = json.dumps(drawn.document(), ensure_ascii=False)
     for char, escape in (("&", "\\u0026"), ("<", "\\u003c"), (">", "\\u003e")):
         data = data.replace(char, escape)  # nothing in it can end the script element
@@ -267,35 +308,15 @@ def _chart_html(fence: notes_md.Fence, path: PurePosixPath, root: Path) -> str:
     )
 
 
-def _read_text(file: Path) -> str | None:
-    """A data file's text, or None when it is missing or isn't UTF-8."""
-    try:
-        return file.read_text(encoding="utf-8")
-    except OSError, UnicodeDecodeError:
-        return None
-
-
 def _chart_table(drawn: chart.Chart) -> str:
     """The chart's data as a table, for readers without scripts."""
-    head = "".join(
-        f"<th>{html.escape(name)}</th>" for name in [drawn.x_label or "x", *(series.name for series in drawn.series)]
+    head, rows = drawn.table()
+    header = "".join(f"<th>{html.escape(name)}</th>" for name in head)
+    body = "".join(
+        f"<tr><th>{html.escape(x)}</th>{''.join(f'<td>{html.escape(cell)}</td>' for cell in cells)}</tr>"
+        for x, *cells in rows
     )
-    rows = []
-    for index, x in enumerate(drawn.x):
-        cells = [f"<th>{html.escape(_number_text(x))}</th>"]
-        cells += [
-            f"<td>{'' if (value := series.values[index]) is None else _number_text(value)}</td>"
-            for series in drawn.series
-        ]
-        rows.append(f"<tr>{''.join(cells)}</tr>")
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
-
-
-def _number_text(value: str | float) -> str:
-    """A value as the table shows it: whole numbers without a decimal point."""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+    return f"<table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
 
 
 def _clean_search(index_file: Path) -> None:
@@ -344,7 +365,11 @@ def _home_page(model: SiteModel) -> str:
         pages = "1 page" if count == 1 else f"{count} pages"
         updated = "" if project.updated is None else f", last update {_date(project.updated)}"
         link = _link(here, project.url, project.title)
-        parts.append(f'<li>{link}{html.escape(project.summary)}<span class="lt-meta">{pages}{updated}</span></li>\n')
+        when = "" if project.updated is None else f' data-updated="{project.updated.isoformat()}"'
+        parts.append(
+            f'<li data-pages="{count}"{when}>{link}<span class="lt-about">{html.escape(project.summary)}</span>'
+            f'<span class="lt-meta">{pages}{updated}</span></li>\n'
+        )
     parts.append("</ul>\n")
     if recent := model.recent():
         titles = {project.name: project.title for project in model.projects}
@@ -430,5 +455,6 @@ def _config(model: SiteModel, island_class: str) -> str:
         f'lantern_kit = "{KIT_DIR}/"\n'
         f"lantern_island = {_toml_string(island_class)}\n"
         f"lantern_home = {_toml_string(space.url_of(HOME_PAGE).lstrip('/'))}\n"
+        f'lantern_share_file = "{SHARE_FILE}"\n'
     )
     return f"{project}\n{_THEME}\n{_EXTENSIONS}"

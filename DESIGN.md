@@ -175,7 +175,12 @@ Lantern-Source: <project commit sha, or "uncommitted">
 
 ### 3.4 Reading
 - **Home page:** every project (title, summary, page count, last update) and recently updated pages. With
-  nothing published yet it says so and points to the guide.
+  nothing published yet it says so and points to the guide. It stays usable with many projects
+  (`kit/home.js`): each section folds under its heading; a list of more than 8 projects gets a filter (by
+  title and summary), a sort (recently updated, the default; name; most pages) and shows its first 8 with
+  a "Show all" button, every match while filtered; a summary shows at most two lines. Recently updated
+  pages are grouped under today, yesterday, this week, this month and earlier, in the reader's time zone.
+  The sort and the folded sections are remembered on the device. Without scripts it lists everything.
 - **Project pages:** a project without an `index.md` gets one made for it (title, summary, page list).
 - **Search** covers every note's title, summary, tags, headings and text, plus the guide and the project
   pages Lantern makes, with maths as plain text (`\(\min(c, 2^n)\)` is found as `min(c, 2^n)`). Not code,
@@ -183,6 +188,24 @@ Lantern-Source: <project commit sha, or "uncommitted">
 - **Tags:** one tags page, made by Lantern, and chips on each page.
 - **Dates:** a page's "last update" is the newest commit that touched its file. Dates are stored in UTC and
   shown in your local time.
+- **Share:** a note page's **Share** button gives the note as one Markdown file that stands alone
+  (`note.md` in the page's folder, downloaded as `<page>.md`; written by the renderer with
+  `site/share.py`): the title and summary on top, then the note as written, but a chart becomes its title
+  (or what it measures) over a table of its data, an island a line naming it ("*Interactive: <title> (open the note on its site
+  to use it).*"), and an image in the space a `data:` URL. Diagrams, maths and links stay as written. Where
+  the device has a share sheet that takes files, the file goes there; otherwise, or when the sheet fails, it
+  downloads.
+- **Offline:** what was published before the connection went can still be read. Each device keeps a copy of
+  the whole site (every page, the kit and search), saved anew on each visit while the site can be
+  reached: the build lists the site's files with a hash of each (`offline.json`), and the kit's service
+  worker (`offline.js`, at the top of the site so it answers for every page) fetches only the files that
+  changed, copies the rest from the last copy, and swaps the new copy in once it is complete. Pages are
+  asked of the site first; when it can't be reached, or hasn't answered within 4 s (a phone on the tailnet
+  without a connection sends requests that never come back), the copy answers, with a note at the top: "this
+  is the copy saved on this device on <date>". Threads aren't in the copy: the panel says it is offline. A
+  page the copy doesn't hold says so and links to the saved home page. The copy costs about as much space as
+  the site (Mermaid alone is about 5.5 MB). Safari, and every browser on an iPhone, may delete a site's saved data
+  after 7 days without a visit, unless the site was added to the Home Screen.
 
 ### 3.5 Conversations
 1. On a page, select a passage (or tap a paragraph on a phone) → **Discuss** → write a question. A selection
@@ -336,10 +359,12 @@ line, rule and fix. It checks:
 ## 7. The design kit and islands
 
 ### 7.1 What it is
-`lantern.css` and `lantern.js` (with `threads.js`, the thread panel, which it imports), loaded on every page
+`lantern.css` and `lantern.js` (with `threads.js`, the thread panel, `home.js`, the home page's
+controls, and `share.js`, a note's Share link, which it imports), loaded on every page
 with `site.css` (the look of the pages around the notes, §7.5), plus vendored copies of Chart.js, KaTeX,
 Mermaid and rough.js (all MIT) and of three fonts (OFL). Plain static files: no JS build step. The
-renderer copies them to `/lantern/kit/`. Everything is served by the site itself, never from a CDN. Each
+renderer copies them to `/lantern/kit/`, but for `offline.js`, the service worker that keeps the copy for
+reading offline (§3.4), which goes at the top of the site. Everything is served by the site itself, never from a CDN. Each
 library loads only on a page that uses it (the theme override looks for its markup in the page). Mermaid
 loads in the head, before the theme's bundle, which draws diagrams with a global `mermaid` and would
 otherwise fetch its own. `lantern.js` typesets maths with KaTeX itself. Mermaid's own input limit
@@ -616,7 +641,8 @@ built it, read back when the service restarts) and `current`, a link to the buil
    rest: each ` ```lantern-chart ` block as its chart, its data inlined (§7.2), `markdown` on `<details>` so their
    Markdown renders, `data-search-exclude` on islands, code removed from the search index, the home page, a
    page for each project without an `index.md`, the tags page, tag chips linking to it, and the page
-   contract of §8.2 and the header of §7.5 (theme overrides). Zensical puts titles into its HTML unescaped, so the renderer
+   contract of §8.2 and the header of §7.5 (theme overrides), and, once Zensical is done, each note's
+   Markdown to share and `offline.json`, the list of the site's files that the offline copy keeps (§3.4). Zensical puts titles into its HTML unescaped, so the renderer
    escapes every title it hands over. `attr_list` stays off: it would let a note set attributes such as
    `onclick` without writing HTML.
 6. Swap the new site and `ids.json` into place in one step (`current` is replaced by a new link), then delete
@@ -689,6 +715,9 @@ the same way.
   so a phone shows a new build as soon as a desktop does (without it, browsers guessed how long to keep
   a page, and phones kept them longer). A file goes with an `ETag`, a hash of the bytes sent, so asking
   again costs a `304` when nothing changed; a page whose banner appears or goes gets a new one.
+- **The offline copy** (§3.4) puts the whole site in each reading browser's storage, where it stays until
+  the browser clears it; `worker-src 'self'` already covers its service worker. Islands may not name
+  `serviceWorker` (the refused names, §7.4), so the kit's worker is the only one.
 - **What this blocks:** fetch, XHR, WebSockets, images, fonts and workers to other sites.
 - **What it doesn't block:** navigation. A script can still send data out by changing the page's address or
   opening a window; CSP has no rule for that.
@@ -766,12 +795,15 @@ src/lantern/
   check/                 the checker: tree (folder and overlay), frontmatter, body, links, files,
                          html_islands, script (island code), secrets; reads kit/manifest.json
   forge/                 base.py (calls, types, errors), github.py (everything GitHub)
-  site/                  model.py (site model, ids.json write and load), zensical.py
-                         (render(model, out, island_class=…)), theme/ (Zensical template overrides)
+  site/                  model.py (site model, ids.json write and load, a note's charts read), zensical.py
+                         (render(model, out, island_class=…)), share.py (a note as one Markdown file to
+                         share), theme/ (Zensical template overrides)
   service/               app.py (site + /api), threads.py (cache, limits, forge calls, daily backup),
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
   kit/                   lantern.css (tokens, fonts, components), site.css (the theme's look),
-                         lantern.js, threads.js (the thread panel), mermaid-look.js, vendor/ (+ LOCK: version,
+                         lantern.js, threads.js (the thread panel), home.js (the home page's lists),
+                         share.js (the Share link), mermaid-look.js, offline.js (the
+                         service worker keeping the offline copy), vendor/ (+ LOCK: version,
                          source, npm integrity and each file's sha256; licences), manifest.json, favicon.svg (the tab icon)
   guide/                 guide.md, the format guide, and text(manifest, section), which fills in its lists
   templates/             the note template, read by scaffold
@@ -844,7 +876,11 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
   rewrite, and trims a selection that runs into an island; phone layout; every panel state; an
   accessibility (axe) check, light and dark, of the content, the header, the sidebars, the panel and the
   toolbar (with motion reduced, so nothing is measured mid-fade); no page wider than a phone or tablet
-  screen; islands sketched, or plain past the limit or when turned off. The site is served by
+  screen; islands sketched, or plain past the limit or when turned off; the home page's lists with many
+  projects (filter, sort, "Show all", folding, recent pages by day); Share downloading the note's Markdown;
+  the offline copy (saved on a visit,
+  read with the network off and from a site that stops answering, replaced by a new build fetching only
+  what changed). The site is served by
   `make_server` over a fake forge; the browser is the Chromium Playwright pins (`playwright install
   chromium`), and the tests fail if a page asks any other site for anything.
 - **CI** on the public repo runs all of it.

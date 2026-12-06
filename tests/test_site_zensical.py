@@ -1,9 +1,11 @@
 """The renderer, against real Zensical: real builds of small spaces (DESIGN.md §13)."""
 
+import hashlib
 import json
 import re
 import subprocess
 from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -11,9 +13,10 @@ from helpers import note, project_file, write
 
 from lantern import space
 from lantern.check import check, folder_tree, load_manifest
+from lantern.service.app import API_PREFIX
 from lantern.site import zensical
 from lantern.site.model import build_model
-from lantern.site.zensical import RenderError, _clean_search, _prepare_body, render
+from lantern.site.zensical import RenderError, _clean_search, _list_for_offline, _prepare_body, render
 
 ISLAND_CLASS = load_manifest().island_class
 DAY = datetime(2026, 12, 1, tzinfo=UTC)
@@ -168,7 +171,11 @@ def test_pages_lantern_makes(site: Path) -> None:
     home = html(site, "/")
     stamp = '<time class="lt-date" datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>'
     meta = f'<span class="lt-meta">5 pages, last update {stamp}</span>'
-    assert f'<a href="orbit/">Orbit &lt;i&gt;</a>Orbit &lt;i&gt; notes.{meta}' in home
+    about = '<span class="lt-about">Orbit &lt;i&gt; notes.</span>'
+    assert (
+        f'<li data-pages="5" data-updated="2026-12-01T00:00:00+00:00"><a href="orbit/">Orbit &lt;i&gt;</a>{about}{meta}'
+        in home
+    )
     assert f'<li>{stamp}<a href="moon/x/">X</a><span class="lt-in">Moon</span></li>' in home
     assert "<title>Lantern</title>" in home
     assert len(re.findall(r'<h2 id="[a-z-]+" class="lt-label">', home)) == 2  # the rows' labels, which site.css styles
@@ -204,8 +211,11 @@ def test_small_projects_and_a_space_without_tags(tmp_path: Path) -> None:
         island_class=ISLAND_CLASS,
     )
     home = html(site, "/")
-    assert 'None notes.<span class="lt-meta">0 pages</span>' in home
-    assert 'One notes.<span class="lt-meta">1 page, last update' in home
+    assert (
+        '<li data-pages="0"><a href="none/">None</a>'
+        '<span class="lt-about">None notes.</span><span class="lt-meta">0 pages</span>' in home
+    )
+    assert 'One notes.</span><span class="lt-meta">1 page, last update' in home
     assert "No page has tags yet." in html(site, "/tags/")
 
 
@@ -349,9 +359,11 @@ def test_the_site_carries_the_kit(site: Path) -> None:
     kit = site / "lantern" / "kit"
     assert {path.name for path in kit.iterdir()} == {
         "favicon.svg",
+        "home.js",
         "lantern.css",
         "lantern.js",
         "mermaid-look.js",
+        "share.js",
         "site.css",
         "threads.js",
         "vendor",
@@ -359,6 +371,62 @@ def test_the_site_carries_the_kit(site: Path) -> None:
     assert (kit / "vendor" / "mermaid" / "mermaid.min.js").is_file()
     assert 'type="module" src="../../lantern/kit/lantern.js"' in html(site, "/orbit/a/")
     assert not (site / "lantern" / "gallery").exists()  # the gallery is the kit's test, not a page
+
+
+def test_the_site_lists_every_file_by_its_url_for_the_offline_copy(site: Path) -> None:
+    assert (site / "offline.js").read_bytes() == (resources.files("lantern") / "kit" / "offline.js").read_bytes()
+    listed = json.loads((site / "offline.json").read_text(encoding="utf-8"))
+    files = {path.relative_to(site).as_posix() for path in site.rglob("*") if path.is_file()} - zensical.UNLISTED
+    assert {path.name for path in site.iterdir()} >= zensical.UNLISTED
+    urls = {url + "index.html" if url == "" or url.endswith("/") else url for url in listed["files"]}
+    assert urls == files
+    assert {"", "orbit/a/", "lantern/kit/lantern.js", "search.json", "404.html"} <= listed["files"].keys()
+    assert listed["files"]["orbit/a/"] == hashlib.sha256((site / "orbit/a/index.html").read_bytes()).hexdigest()[:32]
+    assert re.fullmatch(r"[0-9a-f]{32}", listed["version"])
+
+
+def test_the_offline_lists_version_changes_with_any_file_and_only_then(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    write(site, {"index.html": "home", "a/index.html": "a", "x.css": "x"})
+    _list_for_offline(site)
+    first = json.loads((site / "offline.json").read_text(encoding="utf-8"))
+    _list_for_offline(site)
+    assert json.loads((site / "offline.json").read_text(encoding="utf-8")) == first
+    (site / "x.css").write_text("y", encoding="utf-8")
+    _list_for_offline(site)
+    second = json.loads((site / "offline.json").read_text(encoding="utf-8"))
+    assert second["version"] != first["version"]
+    assert {url for url in first["files"] if first["files"][url] != second["files"][url]} == {"x.css"}
+
+
+def test_the_offline_list_percent_encodes_each_url(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    write(site, {"index.html": "home", "a b/index.html": "a", "x#1?.png": "x", "é.png": "e", "(a)&b.png": "y"})
+    _list_for_offline(site)
+    listed = json.loads((site / "offline.json").read_text(encoding="utf-8"))
+    assert set(listed["files"]) == {"", "a%20b/", "x%231%3F.png", "%C3%A9.png", "(a)&b.png"}
+
+
+def test_the_offline_names_the_scripts_use_are_the_renderers_and_the_services() -> None:
+    kit = resources.files("lantern") / "kit"
+    worker = (kit / "offline.js").read_text(encoding="utf-8")
+    assert f'const LIST = "{zensical.OFFLINE_LIST}";' in worker
+    assert f'const API = new URL("{API_PREFIX.lstrip("/")}", ROOT).href;' in worker
+    assert f'new URL("../../{zensical.OFFLINE_WORKER}", import.meta.url)' in (kit / "lantern.js").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_each_note_page_offers_its_markdown_to_share(site: Path) -> None:
+    shared = (site / "orbit/a/note.md").read_text(encoding="utf-8")
+    assert shared.startswith("# Merge <b>sort</b>\n\nHow parts & pieces merge.\n\n")
+    assert '<a class="lt-button lt-share" href="note.md" download="a.md" type="text/markdown">Share</a>' in html(
+        site, "/orbit/a/"
+    )
+    assert 'download="guide.md"' in html(site, "/orbit/guide/")  # an index note is named by its folder
+    assert (site / "orbit/guide/note.md").is_file()
+    assert not (site / "note.md").exists()
+    assert "lt-share" not in html(site, "/orbit/")  # a page Lantern makes isn't a note
 
 
 def test_every_page_wears_lanterns_look(site: Path) -> None:

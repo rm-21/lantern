@@ -4,7 +4,8 @@
     Mermaid before the theme's bundle, which draws diagrams with a global mermaid and would
     otherwise load its own from a CDN. lantern.js is a module, so it runs after the page is parsed,
     before the islands' own module scripts. Every note page wraps its content in the page
-    contract's element; lantern.js reads only that, never the theme's HTML.
+    contract's element; lantern.js reads only that, never the theme's HTML. Above it, the Share link
+    gives the note as one Markdown file (note.md, written by the renderer).
 
     The look (DESIGN.md §7.5): site.css restyles the theme with the kit's tokens, the two fonts
     every page uses are preloaded (and the hand font on a page that draws by hand), Mermaid is
@@ -53,6 +54,7 @@
 {% block footer %}{% endblock %}
 {% block content %}
   {% if page.meta and page.meta.lantern_note %}
+    <a class="lt-button lt-share" href="{{ config.extra.lantern_share_file }}" download="{{ page.meta.lantern_share }}" type="text/markdown">Share</a>
     <div data-lantern-note="{{ page.meta.lantern_note }}" data-lantern-page="{{ page.meta.lantern_page }}">
       {{ super() }}
     </div>
