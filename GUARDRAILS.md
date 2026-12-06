@@ -31,8 +31,9 @@ short; sharpen a rule rather than adding a second one.
   to fix; never a traceback. A value from a request is checked for type, valid Unicode and size before
   any conversion that can fail on it. When a function's errors change, recheck every caller,
   including those that pass it text they built themselves.
-- A doc that lists a command's cases (what it does, skips or refuses) is updated from the code's
-  branches whenever a branch is added: grep the docs for the list, don't rely on memory.
+- A doc that lists a command's cases (what it does, skips or refuses), in DESIGN.md, README.md and the
+  `Raises` section of every caller's docstring, is updated from the code's branches whenever a branch
+  is added: grep for the list, don't rely on memory.
 - A background loop (a poller, a worker thread) survives anything one pass can raise: guard the whole
   pass, every stage alike, logging a traceback for the unexpected, and keep every value it carries
   from pass to pass bounded (cap a retry counter, not only the wait computed from it).

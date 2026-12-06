@@ -166,6 +166,10 @@ class Clone:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.git("clone", "--quiet", "--branch", BRANCH, "--", self.url, str(self.path), cwd=self.path.parent)
 
+    def remote_has_branch(self) -> bool:
+        """Whether the remote has a main branch: a new, empty repo has none."""
+        return bool(self.git("ls-remote", "--", self.url, f"refs/heads/{BRANCH}", cwd=self.path.parent).strip())
+
     def fetch(self) -> str:
         """Fetch the remote, from the clone's URL.
 

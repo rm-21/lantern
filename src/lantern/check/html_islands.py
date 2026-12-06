@@ -16,7 +16,7 @@ import yaml
 
 from lantern import chart, space
 from lantern.check.context import Context, Note
-from lantern.check.findings import ISLANDS_GUIDE, Finding, error
+from lantern.check.findings import ASSET_NOT_INCLUDED, ISLANDS_GUIDE, Finding, error
 from lantern.check.manifest import FIELD_TYPES, DataBlockSchema, KitManifest
 from lantern.check.script import SCRIPT_RULE, check_script
 from lantern.notes_md import Fence, Island
@@ -288,11 +288,7 @@ def _check_data_fields(note: Note, fence: Fence, schema: DataBlockSchema, contex
     file = data.get("file")
     if isinstance(file, str):
         target = space.resolve_link(path, file)
-        if (
-            target is None
-            or target not in context.paths
-            or not space.is_project_asset(target, space.project_of(path), space.DATA_SUFFIXES)
-        ):
+        if target is None or not space.is_project_asset(target, space.project_of(path), space.DATA_SUFFIXES):
             yield error(
                 path,
                 line,
@@ -300,6 +296,14 @@ def _check_data_fields(note: Note, fence: Fence, schema: DataBlockSchema, contex
                 f"{lang}: file {file} must be a {' or '.join(sorted(space.DATA_SUFFIXES))} file in this project's "
                 f"{space.ASSETS_DIR}/ folder",
                 "fix the path; it is relative to this note",
+            )
+        elif target not in context.paths:
+            yield error(
+                path,
+                line,
+                DATA_RULE,
+                f"{lang}: file {file} doesn't exist",
+                f"fix the path, which is relative to this note; {ASSET_NOT_INCLUDED}",
             )
 
 

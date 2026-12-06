@@ -76,7 +76,8 @@ def publish(
         PublishError: Another project owns the folder, or the other machine kept pushing first.
         AuthError: GitHub refused the token.
         GitError: The notes repo can't be reached.
-        ScratchError: The scratch clone is busy, or the space's meta file is missing, bad or newer than this Lantern.
+        ScratchError: The scratch clone is busy, the repo has no main branch yet, or the space's meta file is
+            missing, bad or newer than this Lantern.
     """
     alone = check(overlay_tree(None, project.name, files), list(files), manifest)
     if error_count(alone):
@@ -109,7 +110,8 @@ def unpublish(name: str, project_id: str, clone: Clone, manifest: KitManifest, *
             another project owns it, or the other machine kept pushing first.
         AuthError: GitHub refused the token.
         GitError: The notes repo can't be reached.
-        ScratchError: The scratch clone is busy, or the space's meta file is missing, bad or newer than this Lantern.
+        ScratchError: The scratch clone is busy, the repo has no main branch yet, or the space's meta file is
+            missing, bad or newer than this Lantern.
     """
     if (problem := space.name_problem(name)) is not None:
         raise PublishError(f"'{name}' isn't a project name: {problem}")
