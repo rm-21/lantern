@@ -422,7 +422,9 @@ the theme's.
 - **Type:** Schibsted Grotesk for text and headings, Geist Mono for code and for labels (small capitals:
   dates, tags, callout titles, table heads, "/ PROJECTS"), and Shantell Sans for everything drawn by hand.
   The fonts are vendored (`kit/vendor`, in LOCK) and the two every page uses are preloaded. Body text is
-  19px on a desktop, 18px on a tablet and 17px on a phone.
+  19px on a desktop, 18px on a tablet and 17px on a phone. Geist Mono's box-drawing subset is vendored too
+  (loaded only by a page that uses it), so a text diagram's lines keep the code font's cell width and line
+  up; a code block that draws with them gets lines as tall as the strokes (1.3), so vertical lines join.
 - **Drawn by hand:** chart marks and grid lines, island shapes, diagrams and maths are sketched, as if by
   pen. Charts keep Chart.js for scales, hover, tooltips and gaps; a Chart.js plugin in `lantern.js` draws
   their marks with rough.js, and they draw when they first scroll into view. Islands are sketched
@@ -438,7 +440,10 @@ the theme's.
   quadrant charts and journeys are in the kit's colours (the browser tests draw each), notes on the
   wash, what comes in turns (slices, sections, branches) in the charts' series colours. Other kinds
   may keep some of Mermaid's own colours. A wide diagram keeps a readable size and scrolls
-  sideways. The hand font is preloaded on pages that draw by hand. KaTeX's letters are set in the hand font.
+  sideways. Mermaid wraps a label only when it measures exactly its wrapping width, which a zoom
+  that isn't a whole number of device pixels (110% on a Retina screen) misses by a hair; while it
+  draws, what it measures is rounded to 1/64 px, so labels wrap at any zoom. The hand font is
+  preloaded on pages that draw by hand. KaTeX's letters are set in the hand font.
 - **The pages around the notes** (`site.css` and the theme overrides): the header holds the logo, search
   in the middle and the light and dark toggle at the right; no site name, no tab bar and no footer. The
   logo is a lantern whose flame burns while the reader is active; after two minutes without input, or while the

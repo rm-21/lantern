@@ -337,6 +337,32 @@ def test_checklists_tick_in_the_kits_colours_and_each_box_is_named(site: Site, b
     assert watched.problems == []
 
 
+def test_a_text_diagram_in_box_drawing_lines_up_with_plain_characters(site: Site, browser: Browser) -> None:
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
+    widths = """async () => {
+      await document.fonts.ready;
+      const block = [...document.querySelectorAll('pre code')].find(code => code.textContent.includes('┌'));
+      const measure = text => {
+        const line = document.createElement('span');
+        line.textContent = text;
+        block.append(line);
+        const width = line.getBoundingClientRect().width;
+        line.remove();
+        return width;
+      };
+      const lines = [...document.querySelectorAll('pre > code')].map(code => {
+        const style = getComputedStyle(code);
+        return [code.classList.contains('lt-drawing'), parseFloat(style.lineHeight) / parseFloat(style.fontSize)];
+      });
+      return [measure('┌──────┐  ┌────┐'), measure('+------+  +----+'), lines];
+    }"""
+    boxed, plain, lines = page.evaluate(widths)
+    assert boxed == pytest.approx(plain, abs=0.5)
+    # its lines are as tall as the strokes, so they join; other code keeps its spacing
+    assert [(drawing, round(height, 2)) for drawing, height in lines] == [(False, 1.6), (True, 1.3)]
+    assert watched.problems == []
+
+
 def test_a_foldable_callout_wears_the_kits_chevron_not_the_themes_icon(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     callout = """() => {
@@ -643,6 +669,42 @@ def test_diagrams_are_drawn_by_hand_in_the_kits_colours(site: Site, browser: Bro
     svg = page.evaluate("mermaid.render('probe', 'graph LR\\n a --> b').then(drawn => drawn.svg)")
     assert "var(--md-mermaid-node-bg-color)" in svg  # the theme's colours, so it follows light and dark
     assert "min-width:" in svg  # wide diagrams scroll rather than shrink
+    assert watched.problems == []
+
+
+@pytest.mark.parametrize("scale", [1, 1.1, 2.2])  # 1.1 and 2.2: a screen zoomed to 110%, plain and Retina
+def test_a_long_label_wraps_inside_its_box_at_any_zoom(site: Site, playwright: Playwright, scale: float) -> None:
+    # the browser's own scale, as zooming sets it; emulating one (a context's device_scale_factor) doesn't
+    # round lengths the way zoom does
+    zoomed = playwright.chromium.launch(args=[f"--force-device-scale-factor={scale}"])
+    try:
+        page, watched = open_page(zoomed, f"{site.base}{GALLERY_URL}")
+        page.wait_for_selector("div.mermaid")
+        source = 'graph LR\n a["A label long enough that it has to wrap onto several lines"] --> b[Short]'
+        svg = page.evaluate("source => mermaid.render('probe', source).then(drawn => drawn.svg)", source)
+    finally:
+        zoomed.close()
+    wrapped = re.findall(r'<div [^>]*style="([^"]*)"><span[^>]*>(?:<p>)?A label long', svg)
+    assert len(wrapped) == 1
+    assert "white-space: break-spaces" in wrapped[0]
+    assert watched.problems == []
+
+
+def test_lengths_measured_outside_a_drawing_are_left_as_they_are(site: Site, browser: Browser) -> None:
+    # 33.33 px is no whole number of 1/64 px, so rounding would show; measured before and after a
+    # drawing that fails
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
+    page.wait_for_selector("div.mermaid")
+    widths = page.evaluate(
+        """async () => {
+            const probe = document.body.appendChild(document.createElement("div"));
+            probe.style.cssText = "width: 100px; transform: scale(0.3333); transform-origin: 0 0";
+            const before = probe.getBoundingClientRect().width;
+            await mermaid.render("broken", "graph LR\\n a[").catch(() => {});
+            return [before, probe.getBoundingClientRect().width];
+        }"""
+    )
+    assert widths == [pytest.approx(33.33, abs=1e-4)] * 2
     assert watched.problems == []
 
 

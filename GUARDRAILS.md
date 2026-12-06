@@ -8,7 +8,7 @@ short; sharpen a rule rather than adding a second one.
   on the cases it was written to catch.
 - Every behaviour that DESIGN.md or a docstring states has a test that fails without it, and so does
   each branch of it (the empty, one and many cases, with and without each optional part, and each
-  `except` clause), each clause of a compound condition on its own, each state of a flag, each entry
+  `except` and `finally` clause), each clause of a compound condition on its own, each state of a flag, each entry
   point that shares a rule, and every rule written as a table: test every entry, and the near names it
   must let through. A test that something did not happen sends an input that would otherwise have made
   it happen. Prove each new test by breaking the code it covers (delete the branch, empty the table) and
@@ -20,7 +20,7 @@ short; sharpen a rule rather than adding a second one.
   to `tests/helpers.py`, and the first file uses it from there. A name, path, title, URL or quoted
   phrase used in more than one place (code, templates or config, even within one module, and inside a
   message, a regex or a template string) comes from one constant or function, and every caller moves
-  onto it; a value that must be copied where it can't be imported (an SVG, a template) gets a test
+  onto it; a value that must be copied where it can't be imported (an SVG, a template, a range or size both a stylesheet and a script need) gets a test
   comparing the copy to its source. When one member of a family has a constant, give its siblings
   theirs too. A closed set of kinds is declared once (a type's fields or one table); every other list,
   order or lookup of it is derived from that declaration, never typed out again (a list in a doc is filled in from it or tested against it); a lookup by kind

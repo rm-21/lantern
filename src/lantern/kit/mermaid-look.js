@@ -1,4 +1,5 @@
-// mermaid-look.js: diagrams drawn by hand, in the kit's colours (DESIGN.md §7.5).
+// mermaid-look.js: diagrams drawn by hand, in the kit's colours, with labels that wrap at any zoom
+// (DESIGN.md §7.5).
 //
 // Loaded right after the vendored Mermaid, before the theme's bundle initialises it and draws the
 // diagrams. Mermaid bakes colours into its SVG, so it draws in marker colours that are swapped for
@@ -87,12 +88,30 @@
   const declared = new RegExp(`(:\\s*)(${Object.keys(swaps).map((spelt) => spelt.replace(/[()]/g, "\\$&")).join("|")})`, "gi");
   const hand = () => getComputedStyle(document.body).getPropertyValue("--lt-font-hand").trim();
 
+  // Mermaid wraps a label only when its measured width equals the wrapping width exactly. At a zoom
+  // that isn't a whole number of device pixels (110% on a Retina screen) the browser measures
+  // 119.99999 for 120, so the label stays on one line and runs out of its box. While Mermaid draws,
+  // what it measures is rounded to the browser's own layout unit, 1/64 px.
+  let rendering = 0;
+  const measure = Element.prototype.getBoundingClientRect;
+  const snap = (length) => Math.round(length * 64) / 64;
+  Element.prototype.getBoundingClientRect = function () {
+    const box = measure.call(this);
+    return rendering === 0 ? box : new DOMRect(snap(box.x), snap(box.y), snap(box.width), snap(box.height));
+  };
+
   // Mermaid measures labels as it draws, so the hand font is loaded first (if it can't be, the
   // diagram is drawn in the next font).
   const draw = mermaid.render.bind(mermaid);
   mermaid.render = async (...args) => {
     await document.fonts.load(`16px ${hand()}`).catch(() => {});
-    const drawn = await draw(...args);
+    rendering += 1;
+    let drawn;
+    try {
+      drawn = await draw(...args);
+    } finally {
+      rendering -= 1;
+    }
     // A wide diagram keeps a readable size and scrolls sideways rather than shrinking.
     drawn.svg = drawn.svg
       .replace(/max-width: ([\d.]+)px;/, (all, width) => `${all} min-width: min(${width}px, 540px);`)

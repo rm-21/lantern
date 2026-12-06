@@ -47,6 +47,13 @@ def merge(left: list[int], right: list[int]) -> list[int]:
     return sorted(left + right)
 ```
 
+```text
+┌──────┐  ┌────┐
+│ left │──┤ ok │
+└──────┘  └────┘
++------+  +----+
+```
+
 ## Maths
 
 Inline, $e^{i\pi} + 1 = 0$, and on its own line:
