@@ -17,12 +17,14 @@ short; sharpen a rule rather than adding a second one.
   boundary, so put `(?<![\w-])` and `(?![\w-])` around names that can hold hyphens.
 - When a second module needs a helper, move it to the module that owns its concept; don't import it
   from a sibling rule module or copy it. Tests too: a setup or helper a second test file needs moves
-  to `tests/helpers.py`, and the first file uses it from there. A name, path, title or URL used in more than one place (code,
-  templates or config, even within one module) comes from one constant or function, and every caller
-  moves onto it; when one member of a family has a constant, give its siblings theirs too. A closed
-  set of kinds is declared once (a type's fields or one table); every other list, order or lookup of
-  it is derived from that declaration, never typed out again; a lookup by kind matches subclasses
-  (`isinstance`), and a test walks every member against the table.
+  to `tests/helpers.py`, and the first file uses it from there. A name, path, title, URL or quoted
+  phrase used in more than one place (code, templates or config, even within one module, and inside a
+  message, a regex or a template string) comes from one constant or function, and every caller moves
+  onto it; a value that must be copied where it can't be imported (an SVG, a template) gets a test
+  comparing the copy to its source. When one member of a family has a constant, give its siblings
+  theirs too. A closed set of kinds is declared once (a type's fields or one table); every other list,
+  order or lookup of it is derived from that declaration, never typed out again; a lookup by kind
+  matches subclasses (`isinstance`), and a test walks every member against the table.
 - Code reading data that passed a validator assumes only what the validator checks: read its rules
   before relying on uniqueness, reserved names or a normal form.
 - Reading a file or parsing text that a person or another machine wrote catches everything the read
@@ -31,9 +33,9 @@ short; sharpen a rule rather than adding a second one.
   to fix; never a traceback. A value from a request is checked for type, valid Unicode and size before
   any conversion that can fail on it. When a function's errors change, recheck every caller,
   including those that pass it text they built themselves.
-- A doc that lists a command's cases (what it does, skips or refuses), in DESIGN.md, README.md and the
-  `Raises` section of every caller's docstring, is updated from the code's branches whenever a branch
-  is added: grep for the list, don't rely on memory.
+- A doc that lists a command's cases (what it does, skips, refuses or falls back to), or a folder's files,
+  in DESIGN.md, README.md and the `Raises` section of every caller's docstring, is updated from the code's branches (or the folder) whenever a branch
+  or file is added: grep for the list, don't rely on memory.
 - A background loop (a poller, a worker thread) survives anything one pass can raise: guard the whole
   pass, every stage alike, logging a traceback for the unexpected, and keep every value it carries
   from pass to pass bounded (cap a retry counter, not only the wait computed from it).

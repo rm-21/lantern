@@ -2,6 +2,7 @@
 
 import io
 import stat
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -180,12 +181,29 @@ def test_init_shows_then_writes(tmp_path: Path, git_home: Path) -> None:
     code, out, _ = run(["init"], root)
     assert code == Exit.OK
     assert "notes/a.md: add front matter; add id " in out
-    assert out.endswith("nothing written: trim the list, then run `lantern init --write`\n")
+    assert out.endswith("or name the files and folders to keep: `lantern init <paths…> --write`\n")
     assert not (root / "lantern.yaml").exists()
     code, out, _ = run(["init", "--write"], root)
     assert code == Exit.OK
     assert "wrote lantern.yaml and changed 1 note" in out
     assert run(["init"], root)[0] == Exit.ERROR
+
+
+def test_init_takes_paths_from_where_it_runs(tmp_path: Path, git_home: Path) -> None:
+    root = write(tmp_path / "p", {"notes/a.md": "# A\n", "notes/b.md": "# B\n"})
+    code, out, _ = run(["init", "notes/b.md", "--write"], root)
+    assert code == Exit.OK
+    assert "notes/a.md" not in out
+    assert (root / "notes/a.md").read_text() == "# A\n"
+    assert (root / "notes/b.md").read_text().startswith("---\nid: ")
+    code, _, err = run(["init", "../elsewhere"], write(tmp_path / "q", {"a.md": "x\n"}))
+    assert code == Exit.ERROR
+    assert "../elsewhere is outside" in err
+
+
+def test_version_says_which_lantern_this_is(tmp_path: Path) -> None:
+    code, out, _ = run(["--version"], tmp_path)
+    assert (code, out) == (Exit.OK, f"lantern {version('lantern')}\n")
 
 
 def test_new_creates_a_note_and_warns_when_it_wont_be_published(project: Path) -> None:

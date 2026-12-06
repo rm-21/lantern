@@ -1,6 +1,7 @@
 """``lantern init`` and ``lantern new``: a project's ``lantern.yaml``, and new notes (DESIGN.md §3.1, §3.2)."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
@@ -11,8 +12,10 @@ from lantern import config, git_repo, notes_md, space
 
 SKIPPED_STEMS = frozenset({"readme", "claude", "gemini", "agents", "changelog", "plan", "plans"})
 """Markdown files ``init`` leaves out, by lowercase name without ``.md``: they aren't learning notes."""
-SKIPPED_FOLDERS = frozenset({"plan", "plans"})
-"""Folders ``init`` leaves out, by lowercase name."""
+SKIPPED_FOLDERS = frozenset({"plan", "plans", "src"})
+"""Folders ``init`` leaves out, by lowercase name: plans, and source code (its Markdown belongs to the code)."""
+_PACKAGE_MARKER = "__init__.py"
+"""A folder holding this is a Python package: ``init`` leaves out the Markdown in it, as package data."""
 
 
 class ScaffoldError(Exception):
@@ -106,27 +109,35 @@ class InitPlan:
     notes: tuple[NotePlan, ...]
 
 
-def plan_init(project_dir: Path, *, island_class: str) -> InitPlan:
+def plan_init(project_dir: Path, *, island_class: str, only: Sequence[PurePosixPath] = ()) -> InitPlan:
     """Find a project's notes and propose its ``lantern.yaml`` and their front matter.
 
     Args:
         project_dir: The project folder (where ``lantern.yaml`` goes).
         island_class: The kit's island class, so a heading inside an island isn't taken for the title.
+        only: Files and folders, relative to the project folder, to take the notes from; empty for all.
 
     Returns:
         The plan; nothing is written.
 
     Raises:
-        ScaffoldError: ``lantern.yaml`` exists, or no note was found.
+        ScaffoldError: ``lantern.yaml`` exists, no note was found, or a path in ``only`` holds none.
     """
     if (project_dir / config.CONFIG_NAME).exists():
         raise ScaffoldError(f"{project_dir / config.CONFIG_NAME} already exists: edit it instead")
     found = _find_notes(project_dir)
     if not found:
         raise ScaffoldError(
-            f"no Markdown notes in {project_dir} (README, agent files, changelogs and plans are left out): "
-            "write one with `lantern new` after creating lantern.yaml by hand"
+            f"no Markdown notes in {project_dir} (README, agent files, changelogs, plans, hidden folders and "
+            "source code are left out): write one with `lantern new` after creating lantern.yaml by hand"
         )
+    if only:
+        if empty := [str(path) for path in only if not any(note.is_relative_to(path) for note in found)]:
+            raise ScaffoldError(
+                f"no notes in {', '.join(empty)}: name files or folders that hold notes (run `lantern init` "
+                "to list them)"
+            )
+        found = [note for note in found if any(note.is_relative_to(path) for path in only)]
     root = PurePosixPath(*_common_parts([path.parent.parts for path in found]))
     include = [str(path.relative_to(root)) for path in found]
     if (project_dir / root / space.ASSETS_DIR).is_dir():
@@ -163,18 +174,23 @@ def write_init(project_dir: Path, plan: InitPlan) -> None:
 def _find_notes(project_dir: Path) -> list[PurePosixPath]:
     listed = git_repo.listed_files(project_dir)
     if listed is None:
-        listed = [
-            path for path in space.list_files(project_dir) if not any(part.startswith(".") for part in path.parts)
-        ]
+        listed = space.list_files(project_dir)
     return sorted(
         path
         for path in listed
         if path.suffix == space.NOTE_SUFFIX
         and path.stem.lower() not in SKIPPED_STEMS
+        and not any(part.startswith(".") for part in path.parts)  # .claude/, .github/: tooling, not notes
         and not any(part.lower() in SKIPPED_FOLDERS for part in path.parts[:-1])
+        and not _in_package(project_dir, path)
         and (project_dir / path).is_file()
         and not (project_dir / path).is_symlink()
     )
+
+
+def _in_package(project_dir: Path, path: PurePosixPath) -> bool:
+    """Whether a file lies in a Python package: a folder on its way down holds ``__init__.py``."""
+    return any((project_dir / folder / _PACKAGE_MARKER).is_file() for folder in path.parents if folder.parts)
 
 
 def _common_parts(paths: list[tuple[str, ...]]) -> tuple[str, ...]:
@@ -187,19 +203,32 @@ def _common_parts(paths: list[tuple[str, ...]]) -> tuple[str, ...]:
     return common
 
 
-def _config_text(folder_name: str, root: PurePosixPath, include: list[str]) -> str:
-    name = space.file_slug(folder_name)
+def _usable_name(name: str) -> bool:
     try:
         loads_as = space.load_yaml(name or "''")  # a number, a date or a YAML word isn't a name
     except yaml.YAMLError:  # an impossible date, such as 2024-13-45
-        loads_as = None
-    if space.name_problem(loads_as) is not None:  # a reserved name is refused here too
-        name = "notes"
+        return False
+    return space.name_problem(loads_as) is None  # a reserved name is refused here too
+
+
+def _name_for(folder_name: str) -> str:
+    """The project's name, from its folder's: as it is, else with ``-notes`` (a reserved word), else ``notes``."""
+    slug = space.file_slug(folder_name)
+    return next((name for name in (slug, f"{slug}-notes") if slug and _usable_name(name)), "notes")
+
+
+def _title_for(folder_name: str) -> str:
+    """The project's title, from its folder's name: words split at hyphens and underscores, each capitalised."""
+    return " ".join(word[:1].upper() + word[1:] for word in re.split(r"[-_\s]+", folder_name) if word)
+
+
+def _config_text(folder_name: str, root: PurePosixPath, include: list[str]) -> str:
+    name = _name_for(folder_name)
     lines = [
         f"version: {config.CONFIG_VERSION}",
         f"project_id: {space.new_id()}           # never change it: it proves which project owns its folder",
         f"name: {name}                     # its folder in the space: lowercase words joined by hyphens",
-        f"title: {_yaml_text(folder_name)}",
+        f"title: {_yaml_text(_title_for(folder_name) or folder_name)}",
         'summary: ""                       # write one sentence for the home page',
         f"root: {_yaml_text(str(root))}",
         "include:",

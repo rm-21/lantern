@@ -173,6 +173,39 @@ def test_init_leaves_out_plan_folders(tmp_path: Path, folder: str) -> None:
     ]
 
 
+@pytest.mark.parametrize("in_git", [True, False])
+def test_init_leaves_out_hidden_folders_and_source_code(tmp_path: Path, git_home: Path, in_git: bool) -> None:
+    root = write(
+        tmp_path / "p",
+        {
+            ".claude/skills/review/SKILL.md": "x\n",
+            "src/app/notes.md": "x\n",
+            "lib/pkg/__init__.py": "",
+            "lib/pkg/sub/data.md": "x\n",
+            "lib/notes.md": "x\n",
+            "docs/a.md": "x\n",
+        },
+    )
+    if in_git:
+        git(root, "init", "--quiet")
+        git(root, "add", "--all")  # git lists hidden folders too: they are left out all the same
+    assert [str(planned.path) for planned in scaffold.plan_init(root, island_class=ISLAND_CLASS).notes] == [
+        "docs/a.md",
+        "lib/notes.md",
+    ]
+
+
+def test_init_takes_only_the_files_and_folders_named(tmp_path: Path) -> None:
+    root = write(tmp_path / "p", {"docs/a.md": "x\n", "docs/sub/b.md": "x\n", "other/c.md": "x\n"})
+    plan = scaffold.plan_init(
+        root, island_class=ISLAND_CLASS, only=[PurePosixPath("docs/sub"), PurePosixPath("other/c.md")]
+    )
+    assert [str(planned.path) for planned in plan.notes] == ["docs/sub/b.md", "other/c.md"]
+    assert yaml.safe_load(plan.config_text)["include"] == ["docs/sub/b.md", "other/c.md"]
+    with pytest.raises(scaffold.ScaffoldError, match=r"no notes in gone, docs/sub/b\.m: name files or folders"):
+        scaffold.plan_init(root, island_class=ISLAND_CLASS, only=[PurePosixPath("gone"), PurePosixPath("docs/sub/b.m")])
+
+
 def test_init_refuses_an_existing_config_and_a_project_without_notes(tmp_path: Path) -> None:
     with pytest.raises(scaffold.ScaffoldError, match="no Markdown notes"):
         scaffold.plan_init(write(tmp_path / "empty", {"README.md": "x\n"}), island_class=ISLAND_CLASS)
@@ -208,16 +241,25 @@ def test_init_fills_empty_fields_in_place(tmp_path: Path, front: str, expected: 
 
 
 @pytest.mark.parametrize(
-    ("folder", "name"),
-    [("2024", "notes"), ("2024-13-45", "notes"), ("yes", "notes"), ("assets", "notes"), ("My Notes", "my-notes")],
+    ("folder", "name", "title"),
+    [
+        ("2024", "2024-notes", "2024"),
+        ("2024-13-45", "2024-13-45-notes", "2024 13 45"),
+        ("yes", "yes-notes", "Yes"),
+        ("assets", "assets-notes", "Assets"),
+        ("lantern", "lantern-notes", "Lantern"),
+        ("My Notes", "my-notes", "My Notes"),
+        ("rate_limits-api", "rate-limits-api", "Rate Limits Api"),
+        ("_", "notes", "_"),
+    ],
 )
-def test_init_proposes_a_config_lantern_can_load(tmp_path: Path, folder: str, name: str) -> None:
+def test_init_proposes_a_config_lantern_can_load(tmp_path: Path, folder: str, name: str, title: str) -> None:
     root = write(tmp_path / folder, {"a.md": "# A\n\nText.\n"})
     scaffold.write_init(root, scaffold.plan_init(root, island_class=ISLAND_CLASS))
     proposed = (root / "lantern.yaml").read_text()
     (root / "lantern.yaml").write_text(proposed.replace('summary: ""', "summary: S."))  # the writer's part
     loaded = config.load(root)
-    assert (loaded.name, loaded.title) == (name, folder)
+    assert (loaded.name, loaded.title) == (name, title)
     planned = (root / "a.md").read_text()
     findings = folder_tree_check({f"{name}/a.md": planned})
     assert [(finding.rule, "summary" in finding.message) for finding in findings] == [("front-matter", True)]

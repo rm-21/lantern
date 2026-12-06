@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from enum import IntEnum
+from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, Protocol, TextIO
 
@@ -76,11 +77,15 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="lantern", description="Publish learning notes to Lantern and discuss them.")
+    parser.add_argument("--version", action="store_true", help="print lantern's version and stop")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
     check_parser = commands.add_parser("check", help="check the project's notes against the format")
     check_parser.add_argument("files", nargs="*", type=Path, help="files to check (default: every published file)")
     check_parser.add_argument("--json", action="store_true", help="print findings as JSON")
     init_parser = commands.add_parser("init", help="propose lantern.yaml and front matter for the project's notes")
+    init_parser.add_argument(
+        "paths", nargs="*", type=Path, help="files and folders to take the notes from (default: every note found)"
+    )
     init_parser.add_argument("--write", action="store_true", help="write them (default: only show them)")
     new_parser = commands.add_parser("new", help="create a note from the template")
     new_parser.add_argument("title", help="the note's title")
@@ -128,6 +133,9 @@ def main(
         The process exit code.
     """
     env = os.environ if env is None else env
+    if list(argv[:1]) == ["--version"]:  # before parsing: it needs no command
+        print(f"lantern {version('lantern')}", file=out)
+        return Exit.OK
     try:
         args = _parser().parse_args(argv)
     except _UsageError as problem:
@@ -138,7 +146,7 @@ def main(
             case "check":
                 return _check(args.files, as_json=args.json, cwd=cwd, out=out)
             case "init":
-                return _init(cwd, write=args.write, out=out)
+                return _init(cwd, args.paths, write=args.write, out=out)
             case "new":
                 return _new(cwd, args.title, folder=args.dir, file=args.file, out=out)
             case "publish":
@@ -233,15 +241,20 @@ def _check(paths: list[Path], *, as_json: bool, cwd: Path, out: TextIO) -> int:
     return Exit.CHECK_FAILED if error_count(findings) else Exit.OK
 
 
-def _init(cwd: Path, *, write: bool, out: TextIO) -> int:
-    plan = scaffold.plan_init(cwd, island_class=load_manifest().island_class)
+def _init(cwd: Path, paths: Sequence[Path], *, write: bool, out: TextIO) -> int:
+    only = [_in_project(cwd, path) for path in paths]
+    plan = scaffold.plan_init(cwd, island_class=load_manifest().island_class, only=only)
     print(f"{config.CONFIG_NAME} (new):", file=out)
     for line in plan.config_text.splitlines():
         print(f"  {line}", file=out)
     for note in plan.notes:
         print(f"{note.path}: {'; '.join(note.changes) or 'no change'}", file=out)
     if not write:
-        print("nothing written: trim the list, then run `lantern init --write`", file=out)
+        print(
+            "nothing written: run `lantern init --write` to write it all, or name the files and folders to keep: "
+            "`lantern init <paths…> --write`",
+            file=out,
+        )
         return Exit.OK
     scaffold.write_init(cwd, plan)
     changed = sum(note.text is not None for note in plan.notes)
@@ -251,6 +264,14 @@ def _init(cwd: Path, *, write: bool, out: TextIO) -> int:
         file=out,
     )
     return Exit.OK
+
+
+def _in_project(cwd: Path, path: Path) -> PurePosixPath:
+    """A path given to ``init``, relative to the project folder it runs in."""
+    try:
+        return PurePosixPath((cwd / path).resolve().relative_to(cwd.resolve()).as_posix())
+    except ValueError:
+        raise _CommandError(f"{path} is outside {cwd}: name files and folders inside the project") from None
 
 
 def _new(cwd: Path, title: str, *, folder: str | None, file: str | None, out: TextIO) -> int:

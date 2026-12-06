@@ -1,4 +1,4 @@
-"""The kit's own files: the vendored libraries, the gallery and the thread panel (DESIGN.md §7.1)."""
+"""The kit's own files: the vendored libraries, the tab icon and the thread panel, and the gallery (DESIGN.md §7.1)."""
 
 import hashlib
 import json
@@ -6,7 +6,7 @@ import re
 from importlib import resources
 from pathlib import Path
 
-from helpers import note, project_file, write
+from helpers import GALLERY, note, project_file, write
 
 from lantern import chart
 from lantern.check import check, errors, folder_tree, load_manifest
@@ -39,6 +39,17 @@ def test_the_kits_styles_take_every_colour_from_a_token() -> None:
     assert found == []
 
 
+def test_the_tab_icon_is_lit_in_the_logos_tokens() -> None:
+    """The icon can't read CSS variables, so it holds copies of the logo's tokens: light first, then dark."""
+    css = (KIT / "lantern.css").read_text(encoding="utf-8")
+    tokens = re.findall(r"--lt-logo-(frame|glow|flame|core):\s*(#[0-9a-f]+)", css)
+    assert len(tokens) == 8  # the light scheme's four, then the dark scheme's
+    light, dark = dict(tokens[:4]), dict(tokens[4:])
+    order = ["frame", "glow", "flame", "core"]  # as the icon's style lists them
+    icon = re.findall(r"#[0-9a-f]+", (KIT / "favicon.svg").read_text(encoding="utf-8"))
+    assert icon == [light[name] for name in order] + [dark[name] for name in order]
+
+
 def test_every_vendored_file_is_in_the_lock_with_its_hash() -> None:
     vendor = Path(str(KIT / "vendor"))
     lock = json.loads((vendor / "LOCK").read_text(encoding="utf-8"))
@@ -58,11 +69,10 @@ def test_every_vendored_file_is_in_the_lock_with_its_hash() -> None:
 
 
 def test_the_gallery_passes_the_checker_like_any_note(tmp_path: Path) -> None:
-    gallery = (KIT / "gallery.md").read_text(encoding="utf-8")
-    top = write(tmp_path, {"orbit/.lantern.json": project_file("Orbit"), "orbit/gallery.md": note(gallery)})
+    top = write(tmp_path, {"orbit/.lantern.json": project_file("Orbit"), "orbit/gallery.md": note(GALLERY)})
     tree = folder_tree(top)
     assert errors(check(tree, tree.paths(), load_manifest())) == []
-    types = re.findall(rf"```{chart.BLOCK}\ntype: (\w+)", gallery)
+    types = re.findall(rf"```{chart.BLOCK}\ntype: (\w+)", GALLERY)
     kinds = load_manifest().data_blocks[chart.BLOCK].fields["type"].enum
     assert kinds is not None
     assert sorted(types) == sorted(kinds)  # one of each

@@ -24,11 +24,18 @@ REMOTE = "origin"
 MIN_GIT = (2, 31)
 """The first git that reads ``GIT_CONFIG_COUNT``, which carries the token."""
 _MIN_TEXT = ".".join(map(str, MIN_GIT))
+_CANT_SEE_REPO = "Write access to repository not granted"
+"""GitHub's words, even on a fetch, when a fine-grained token isn't granted the repo at all."""
 _REFUSED = re.compile(
     r"Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[13]"
-    r"|Permission to \S+ denied|Write access to repository not granted|Invalid username or token"
+    rf"|Permission to \S+ denied|{re.escape(_CANT_SEE_REPO)}|Invalid username or token"
 )
 """What git says when GitHub refuses the token, or none was given."""
+REPO_ACCESS_FIX = (
+    "if the token is fine-grained, check its Repository access (Only select repositories, with the notes repo "
+    "chosen) and that it has Contents permission"
+)
+"""The likely fix when GitHub says :data:`_CANT_SEE_REPO`: its default grants public repositories only."""
 
 _UNSAFE_MODES = {"120000": "a symbolic link", "160000": "a submodule"}
 """Tree entries an export refuses, by their mode in ``git ls-files --stage``."""
@@ -158,7 +165,8 @@ class Clone:
             return result.stdout
         said = auth.redact(f"{result.stderr}{result.stdout}".strip(), self._token)
         if _REFUSED.search(said):
-            raise auth.AuthError(f"GitHub refused the token, or there is none: run `lantern auth`\n{said}")
+            said += f"\n{REPO_ACCESS_FIX}" if _CANT_SEE_REPO in said else ""
+            raise auth.AuthError(f"{auth.REFUSED}: run `lantern auth`\n{said}", said=said)
         raise GitError(f"git {_command(args)} failed: {said}")
 
     def clone(self) -> None:

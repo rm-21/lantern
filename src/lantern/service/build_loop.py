@@ -32,7 +32,7 @@ from lantern.site.model import NoteEntry, SiteModel, build_model, load_note_inde
 POLL_SECONDS = 120.0
 """How long to wait between fetches while they work."""
 MAX_BACKOFF_SECONDS = 30 * 60.0
-"""The longest wait between fetches while fetching keeps failing."""
+"""The longest wait between fetches while fetching keeps failing (a refused token is retried without waiting longer)."""
 _MOST_DOUBLINGS = 16
 """Past the longest wait; counting failures no further keeps the doubling from overflowing."""
 BUILD_LIMIT_SECONDS = 5 * 60.0
@@ -78,6 +78,7 @@ class Status:
         last_fetch_at: When the last fetch worked.
         fetch_error: Why the last fetch failed; None when it worked.
         build_error: Why the newest commit didn't build; None when the site is built from it.
+        next_fetch_at: When the next fetch is due; None until the first poll ends.
     """
 
     started_at: datetime
@@ -86,6 +87,7 @@ class Status:
     last_fetch_at: datetime | None = None
     fetch_error: str | None = None
     build_error: str | None = None
+    next_fetch_at: datetime | None = None
 
     @property
     def error(self) -> str | None:
@@ -194,17 +196,26 @@ class Builder:
         """Fetch, and build the main branch if it moved to a commit not yet tried.
 
         Returns:
-            How many seconds to wait before the next poll: longer while fetching keeps failing.
+            How many seconds to wait before the next poll: longer while fetching keeps failing, except
+            when GitHub refuses the token, which a fix on GitHub's side mends without a restart.
         """
+        wait = self._poll()
+        self._update(next_fetch_at=self.now() + timedelta(seconds=wait))
+        return wait
+
+    def _poll(self) -> float:
         try:
             head = self._fetch()
         except Exception as problem:  # anything at all keeps the loop polling
-            self._fetch_failures = min(self._fetch_failures + 1, _MOST_DOUBLINGS)
+            message = f"fetching the notes repo failed: {_for_the_service(problem)}"
             if isinstance(problem, GitError | auth.AuthError | OSError):
-                _log.warning("fetch failed: %s", problem)
+                _log.warning("%s", message)
             else:
                 _log.exception("unexpected error fetching")
-            self._update(fetch_error=f"fetching the notes repo failed: {_for_the_service(problem)}")
+            self._update(fetch_error=message)
+            if isinstance(problem, auth.AuthError):
+                return POLL_SECONDS
+            self._fetch_failures = min(self._fetch_failures + 1, _MOST_DOUBLINGS)
             return min(POLL_SECONDS * 2**self._fetch_failures, MAX_BACKOFF_SECONDS)
         self._fetch_failures = 0
         self._update(last_fetch_at=self.now(), fetch_error=None)
@@ -318,8 +329,7 @@ def _for_the_service(problem: Exception) -> str:
     """A fetch failure, worded for the service: a refused token is fixed where the service reads it."""
     if not isinstance(problem, auth.AuthError):
         return str(problem)
-    said = str(problem).partition("\n")[2]
-    return f"GitHub refused the token, or there is none: {auth.service_token_fix()}" + (f"\n{said}" if said else "")
+    return f"{auth.REFUSED}: {auth.service_token_fix()}" + (f"\n{problem.said}" if problem.said else "")
 
 
 def run(builder: Builder, stop: threading.Event) -> None:

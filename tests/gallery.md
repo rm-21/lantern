@@ -1,6 +1,6 @@
-One example of everything the kit gives a note, as the site renders it. The gallery is the kit's
-test: a change to the kit shows here first (DESIGN.md §7.1). Its source is
-`src/lantern/kit/gallery.md`, which passes `lantern check` like any note.
+One example of everything the kit gives a note. The gallery is the kit's test: the browser tests
+publish it as a note and draw it (DESIGN.md §7.1). Its source is `tests/gallery.md`, which passes
+`lantern check` like any note.
 
 ## Text
 

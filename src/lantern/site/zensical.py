@@ -10,12 +10,13 @@ predicts. The renderer adds only what it can't:
 - ``markdown`` on ``<details>``, so the Markdown inside a foldable section is rendered;
 - ``data-search-exclude`` on islands, and code removed from the search index, so search covers
   the prose only;
-- the pages Lantern makes: the home page, the tags page and the gallery, all left out of search, and
-  project pages for projects without an ``index.md``;
+- the pages Lantern makes: the home page and the tags page, both left out of search, and project
+  pages for projects without an ``index.md``;
 - theme overrides (``theme/``): the page contract's wrapper, the last-update date, tag chips
   linking to the tags page, the header (logo, search and the light and dark toggle), the lantern
-  logo, and the kit: ``lantern.css``, ``site.css`` and ``lantern.js`` on every page, and the
-  vendored Mermaid, KaTeX, Chart.js and rough.js only on the pages that use them;
+  logo and the tab's icon and title, and the kit: ``lantern.css``, ``site.css`` and ``lantern.js``
+  on every page, and the vendored Mermaid, KaTeX, Chart.js and rough.js only on the pages that use
+  them;
 - the kit's files under ``/lantern/kit/``;
 - each ``lantern-chart`` block as the chart's element, its data (from the block or its data file)
   inlined as JSON for ``lantern.js`` to draw, with a table of it for readers without scripts.
@@ -54,10 +55,8 @@ SITE_DIR = "site"
 SEARCH_INDEX = "search.json"
 KIT_DIR = PurePosixPath(space.LANTERN_DIR, "kit")
 """Where the kit's files are served from, under the site's own folder."""
-KIT_SOURCES = frozenset({"manifest.json", "gallery.md"})
-"""The kit's files that the site doesn't serve: the checker's contract and the gallery's source. It serves the rest."""
-GALLERY_PAGE = PurePosixPath(space.LANTERN_DIR, "gallery", space.INDEX_NAME)
-GALLERY_TITLE = "Gallery"
+KIT_SOURCES = frozenset({"manifest.json"})
+"""The kit's files that the site doesn't serve: the checker's contract. It serves the rest."""
 
 # Markdown extensions, in Zensical's TOML. The list replaces Zensical's defaults (§14); Zensical
 # adds ``tables`` itself, and ``toc`` whether listed or not.
@@ -81,6 +80,7 @@ pymdownx.quotes.callouts = true
 _THEME = f"""\
 [project.theme]
 custom_dir = "{OVERRIDES_DIR}"
+favicon = "{KIT_DIR}/favicon.svg"
 font = false
 features = ["navigation.indexes", "navigation.prune", "search.highlight"]
 
@@ -102,9 +102,8 @@ toggle.icon = "lucide/moon"
 toggle.name = "Switch to system preference"
 """
 
-# Front matter keeping a page out of search: the home and tags pages only repeat note titles, and the
-# gallery is the kit's test page, not a note. The project pages Lantern makes stay searchable, so a
-# search for a project finds it.
+# Front matter keeping a page out of search: the home and tags pages only repeat note titles. The
+# project pages Lantern makes stay searchable, so a search for a project finds it.
 _NOT_SEARCHED = {"exclude": True}
 
 _DETAILS = re.compile(r"<details(?![\w-])", re.IGNORECASE)
@@ -156,12 +155,6 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
             _write_bytes(docs / KIT_DIR / entry.name, entry.read_bytes())
     _write(docs / HOME_PAGE, _home_page(model))
     _write(docs / TAGS_PAGE, _tags_page(model))
-    gallery = (kit / "gallery.md").read_text(encoding="utf-8")
-    _write(
-        docs / GALLERY_PAGE,
-        _front_matter(GALLERY_TITLE, search=_NOT_SEARCHED)
-        + _prepare_body(gallery, island_class, GALLERY_PAGE, model.root),
-    )
     for project in model.projects:
         for path in project.files:
             target = docs / path
@@ -341,10 +334,9 @@ def _date(when: datetime) -> str:
 def _home_page(model: SiteModel) -> str:
     here = space.url_of(HOME_PAGE)
     parts = [_front_matter(HOME_TITLE, search=_NOT_SEARCHED)]
-    gallery = f"<p>Everything a note can hold, drawn: the {_link(here, space.url_of(GALLERY_PAGE), 'gallery')}.</p>\n"
     if not model.projects:
         parts.append("<p>Nothing is published yet. Publish a project with <code>lantern publish</code>.</p>\n")
-        return "".join([*parts, gallery])
+        return "".join(parts)
     parts.append('<h2 id="projects" class="lt-label">Projects</h2>\n<ul class="lt-projects">\n')
     for project in model.projects:
         count = len(project.pages)
@@ -362,7 +354,7 @@ def _home_page(model: SiteModel) -> str:
                 f'<li>{_date(page.updated)}{link}<span class="lt-in">{html.escape(titles[page.project])}</span></li>\n'
             )
         parts.append("</ul>\n")
-    return "".join([*parts, gallery])
+    return "".join(parts)
 
 
 def _project_page(project: Project) -> str:
@@ -436,5 +428,6 @@ def _config(model: SiteModel, island_class: str) -> str:
         f"lantern_tags = {_toml_string(space.url_of(TAGS_PAGE).lstrip('/'))}\n"
         f'lantern_kit = "{KIT_DIR}/"\n'
         f"lantern_island = {_toml_string(island_class)}\n"
+        f"lantern_home = {_toml_string(space.url_of(HOME_PAGE).lstrip('/'))}\n"
     )
     return f"{project}\n{_THEME}\n{_EXTENSIONS}"

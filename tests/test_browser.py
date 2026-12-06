@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from axe_playwright_python.sync_playwright import Axe
-from helpers import NOTE_ID, Clock, FakeForge, clone_at, free_port, note, project_file, serve_app, write
+from helpers import GALLERY, NOTE_ID, Clock, FakeForge, clone_at, free_port, note, project_file, serve_app, write
 from playwright.sync_api import Browser, ConsoleMessage, Page, Playwright, Request, Route, expect, sync_playwright
 
 from lantern.check import check, errors, folder_tree, load_manifest
@@ -27,6 +27,7 @@ from lantern.site.zensical import render
 
 NOTE_KEY = f"orbit/{NOTE_ID}"
 NOTE_URL = "/orbit/limits/"
+GALLERY_URL = "/orbit/gallery/"
 UPDATED = datetime(2026, 12, 4, 23, 30, tzinfo=UTC)
 """The note's date: already the next day east of UTC."""
 REPEATED = "the service counts its calls"
@@ -60,12 +61,13 @@ def data(tmp_path_factory: pytest.TempPathFactory) -> Path:
         {
             "orbit/.lantern.json": project_file("Orbit"),
             "orbit/limits.md": note(NOTE_BODY, title="Rate limits"),
+            "orbit/gallery.md": note(GALLERY, note_id="01JF3K8V2N", title="Gallery"),
             "orbit/assets/calls.csv": "hour,calls\n09:00,120\n10:00,180\n11:00,90\n",
         },
     )
     tree = folder_tree(space)
     assert errors(check(tree, tree.paths(), load_manifest())) == []
-    model = build_model(space, {PurePosixPath("orbit/limits.md"): UPDATED})
+    model = build_model(space, {PurePosixPath("orbit/limits.md"): UPDATED, PurePosixPath("orbit/gallery.md"): UPDATED})
     folder = top / "data" / build_loop.BUILDS_DIR / "b1"
     render(model, folder / build_loop.RENDER_DIR, island_class=load_manifest().island_class)
     write_note_index(model, folder / build_loop.NOTE_INDEX)
@@ -231,7 +233,7 @@ def start_thread(page: Page, question: str) -> None:
 
 
 def test_the_gallery_draws_charts_diagrams_maths_and_islands_from_the_site_alone(site: Site, browser: Browser) -> None:
-    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
     page.wait_for_selector("div.mermaid")
     assert page.locator("pre.mermaid").count() == 0
     assert page.locator(".lt-chart-box canvas").count() == 4
@@ -251,7 +253,7 @@ def test_the_gallery_draws_charts_diagrams_maths_and_islands_from_the_site_alone
 
 
 def test_each_chart_type_is_drawn_from_its_data(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     draw_charts(page)
     drawn = page.evaluate(
         """[...document.querySelectorAll('.lt-chart-box canvas')].map(canvas => {
@@ -281,7 +283,7 @@ def test_each_chart_type_is_drawn_from_its_data(site: Site, browser: Browser) ->
 
 
 def test_a_chart_fills_the_width_of_the_text(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     draw_charts(page)
     widths = page.evaluate(
         """[...document.querySelectorAll('figure.lt-chart')].map(figure =>
@@ -292,7 +294,7 @@ def test_a_chart_fills_the_width_of_the_text(site: Site, browser: Browser) -> No
 
 
 def test_charts_and_drawings_follow_a_switch_between_light_and_dark(site: Site, browser: Browser) -> None:
-    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
     draw_charts(page)
     line = "Chart.getChart(document.querySelector('.lt-chart-box canvas')).data.datasets[0].borderColor"
     first = "Chart.getChart(document.querySelector('.lt-chart-box canvas'))"
@@ -310,7 +312,7 @@ def test_charts_and_drawings_follow_a_switch_between_light_and_dark(site: Site, 
 
 
 def test_a_foldable_callout_wears_the_kits_chevron_not_the_themes_icon(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     callout = """() => {
       const details = document.createElement('details');
       details.className = 'note';  // as `??? note` writes it
@@ -323,7 +325,7 @@ def test_a_foldable_callout_wears_the_kits_chevron_not_the_themes_icon(site: Sit
 
 
 def test_a_foldable_section_slides_open_and_shut_without_a_jump(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     summary = page.locator(".md-typeset details > summary").first
     summary.scroll_into_view_if_needed()
     outer = "s => s.getBoundingClientRect().height + parseFloat(getComputedStyle(s).marginBottom)"
@@ -348,7 +350,7 @@ def test_a_foldable_section_slides_open_and_shut_without_a_jump(site: Site, brow
 
 
 def test_a_switch_between_light_and_dark_is_instant_everywhere(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     colors = """async () => {
       const link = document.querySelector('.md-typeset a');
       const icon = document.querySelector('.md-sidebar--primary [data-md-level="0"] > ul > li > a');
@@ -476,7 +478,7 @@ def test_the_threads_button_keeps_clear_of_the_page_contents_button(site: Site, 
 
 
 def test_nothing_moves_for_a_reader_who_asks_for_reduced_motion(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/", reduced_motion="reduce")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}", reduced_motion="reduce")
     draw_charts(page)
     assert (
         page.evaluate(
@@ -502,7 +504,7 @@ def test_nothing_moves_for_a_reader_who_asks_for_reduced_motion(site: Site, brow
 def test_without_rough_js_charts_and_islands_are_drawn_plain(site: Site, browser: Browser) -> None:
     page, watched = watched_page(browser, site.base)
     page.route("**/vendor/roughjs/rough.js", lambda route: route.fulfill(body="", content_type="text/javascript"))
-    page.goto(f"{site.base}/lantern/gallery/")
+    page.goto(f"{site.base}{GALLERY_URL}")
     draw_charts(page)
     assert (
         page.evaluate(
@@ -519,7 +521,7 @@ def test_without_rough_js_charts_and_islands_are_drawn_plain(site: Site, browser
 def test_without_the_hand_font_charts_and_diagrams_are_still_drawn(site: Site, browser: Browser) -> None:
     page, _ = watched_page(browser, site.base)
     page.route("**/shantell-sans/*", lambda route: route.fulfill(status=404, body=""))
-    page.goto(f"{site.base}/lantern/gallery/")
+    page.goto(f"{site.base}{GALLERY_URL}")
     draw_charts(page)  # in the next font
     page.wait_for_selector("div.mermaid")
 
@@ -528,7 +530,7 @@ def test_an_islands_drawing_is_drawn_again_once_the_hand_font_arrives(site: Site
     page, _ = watched_page(browser, site.base)
     held: list[Route] = []
     page.route("**/shantell-sans/*", lambda route: held.append(route))
-    page.goto(f"{site.base}/lantern/gallery/", wait_until="domcontentloaded")
+    page.goto(f"{site.base}{GALLERY_URL}", wait_until="domcontentloaded")
     count = """() => {
       const canvas = document.body.appendChild(document.createElement('canvas'));
       window.paints = 0;
@@ -545,7 +547,7 @@ def test_an_islands_drawing_is_drawn_again_once_the_hand_font_arrives(site: Site
 
 
 def test_charts_are_drawn_as_they_scroll_into_view_without_moving_the_page(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/", viewport={"width": 1280, "height": 600})
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}", viewport={"width": 1280, "height": 600})
     last = page.locator("figure.lt-chart").last
     page.wait_for_load_state("load")
     assert not last.evaluate("f => Chart.getChart(f.querySelector('canvas'))")  # below the fold: not yet
@@ -570,7 +572,7 @@ def test_a_page_rises_in_title_first_then_its_summary_then_the_rest(site: Site, 
 
 
 def test_every_block_sits_the_same_close_distance_under_its_heading(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     page.wait_for_timeout(500)  # the page has risen in
     gaps = """() => Object.fromEntries([...document.querySelectorAll('.md-content :is(h2, h3)')].map(heading => {
       const next = heading.nextElementSibling;
@@ -583,7 +585,7 @@ def test_every_block_sits_the_same_close_distance_under_its_heading(site: Site, 
 
 
 @pytest.mark.parametrize(
-    ("url", "first", "then"), [("/lantern/gallery/", "text", "callouts"), (NOTE_URL, "why-limits-exist", "backing-off")]
+    ("url", "first", "then"), [(GALLERY_URL, "text", "callouts"), (NOTE_URL, "why-limits-exist", "backing-off")]
 )
 def test_a_linked_heading_glows_and_doesnt_fade_in_again_once_another_is(
     site: Site, browser: Browser, url: str, first: str, then: str
@@ -608,7 +610,7 @@ def test_a_linked_heading_glows_and_doesnt_fade_in_again_once_another_is(
 
 
 def test_diagrams_are_drawn_by_hand_in_the_kits_colours(site: Site, browser: Browser) -> None:
-    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
     page.wait_for_selector("div.mermaid")
     config = "(({ look, fontFamily }) => [look, fontFamily])(mermaid.mermaidAPI.getConfig())"
     assert page.evaluate(config) == ["handDrawn", '"Shantell Sans", cursive']
@@ -645,7 +647,7 @@ DIAGRAMS = {
 def test_every_kind_of_diagram_is_drawn_in_the_kits_colours(
     site: Site, browser: Browser, kind: str, scheme: str
 ) -> None:
-    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
     page.wait_for_selector("div.mermaid")
     page.evaluate("scheme => document.body.setAttribute('data-md-color-scheme', scheme)", scheme)
     foreign = """async source => {
@@ -672,7 +674,7 @@ def test_every_kind_of_diagram_is_drawn_in_the_kits_colours(
 
 
 def test_the_island_api_names_what_it_cant_find_and_gives_drawings_a_name(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     page.get_by_role("group", name="Parts merging pairwise").wait_for()
     refused = "id => { try { lantern.island(id); return null } catch (error) { return error.message } }"
     assert page.evaluate(refused, "typo") == 'lantern.island: no island has the id "typo"'
@@ -683,7 +685,7 @@ def test_the_island_api_names_what_it_cant_find_and_gives_drawings_a_name(site: 
 
 
 def test_islands_are_sketched_unless_turned_off_or_too_busy(site: Site, browser: Browser) -> None:
-    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
     page.get_by_role("group", name="Parts merging pairwise").wait_for()
     sketch = """(id, shapes, attributes = {}) => {
       const element = Object.assign(document.createElement('div'), { id, className: 'lt-island' });
@@ -723,7 +725,7 @@ def test_a_page_with_only_a_chart_loads_only_chart_js_and_rough_js(site: Site, b
 
 def test_pages_are_served_with_the_services_policy(site: Site, browser: Browser) -> None:
     page, _ = watched_page(browser, site.base)
-    response = page.goto(f"{site.base}/lantern/gallery/")
+    response = page.goto(f"{site.base}{GALLERY_URL}")
     assert response is not None
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
 
@@ -1212,9 +1214,9 @@ def test_phone_width_puts_the_panel_over_the_bottom_of_the_page(site: Site, brow
 
 @pytest.mark.parametrize("width", [375, 400, 768])
 def test_no_page_is_wider_than_a_phone_or_tablet_screen(site: Site, browser: Browser, width: int) -> None:
-    for url in ("/", "/lantern/gallery/", NOTE_URL):
+    for url in ("/", GALLERY_URL, NOTE_URL):
         page, _ = open_page(browser, f"{site.base}{url}", viewport={"width": width, "height": 800})
-        if url == "/lantern/gallery/":
+        if url == GALLERY_URL:
             draw_charts(page)
         assert page.evaluate("document.documentElement.scrollWidth") <= width, url
 
@@ -1271,13 +1273,13 @@ def test_the_rail_lists_the_projects_and_the_header_holds_search_and_the_toggle(
 @pytest.mark.parametrize("scheme", ["default", "slate"])
 def test_the_page_its_header_sidebars_and_panel_pass_axe(site: Site, browser: Browser, scheme: str) -> None:
     stored(site, REPEATED, prefix="When the limit is reached it waits; then")
-    for url in (f"{site.base}/lantern/gallery/", f"{site.base}{NOTE_URL}", f"{site.base}/", f"{site.base}/tags/"):
+    for url in (f"{site.base}{GALLERY_URL}", f"{site.base}{NOTE_URL}", f"{site.base}/", f"{site.base}/tags/"):
         page, _ = open_page(browser, url, reduced_motion="reduce")  # colours, not ones fading in
         page.evaluate(f"document.body.setAttribute('data-md-color-scheme', '{scheme}')")
         if url.endswith(NOTE_URL):
             page.locator("mark.lt-mark").click()
             page.get_by_label("Reply").wait_for()
-        elif url.endswith("/gallery/"):
+        elif url.endswith(GALLERY_URL):
             page.wait_for_selector("div.mermaid")
         parts = {"include": [[".md-header"], [".md-sidebar"], [".md-content"], [".lt-panel"], [".lt-toolbar"]]}
         violations = Axe().run(page, context=parts, options={"runOnly": ["wcag2a", "wcag2aa"]}).response["violations"]
