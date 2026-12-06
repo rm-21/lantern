@@ -135,12 +135,26 @@ def test_before_the_first_build_pages_say_the_site_is_coming(client: Client) -> 
     assert "building the site" in response.body
 
 
-def test_when_the_first_build_failed_pages_say_why(client: Client, remote: Path, tmp_path: Path) -> None:
+def test_when_the_first_build_failed_pages_say_so_in_one_line_and_the_status_says_why(
+    client: Client, remote: Path, tmp_path: Path
+) -> None:
     push_from_elsewhere(remote, tmp_path, {".lantern/meta.yaml": "format: 99\n"})
     client.builder.poll()
     response = client.get("/orbit/")
     assert response.status == 503
-    assert "upgrade lantern" in response.body
+    assert "no site yet: the newest notes failed to build." in response.body
+    assert '<a href="/api/status">' in response.body
+    assert "upgrade lantern" not in response.body
+    assert "upgrade lantern" in json.loads(client.get("/api/status").body)["error"]
+
+
+def test_when_the_first_fetch_failed_pages_keep_gits_words_to_the_status(client: Client, remote: Path) -> None:
+    remote.rename(remote.with_name("gone.git"))
+    client.builder.poll()
+    page = client.get("/").body
+    assert "no site yet: the notes repo can't be fetched." in page
+    assert "git" not in page
+    assert "git clone failed" in json.loads(client.get("/api/status").body)["error"]
 
 
 @pytest.mark.parametrize(
@@ -240,6 +254,7 @@ def test_status_reports_the_build(client: Client, remote: Path, tmp_path: Path) 
         "commit": head_of(remote),
         "built_at": "2026-12-05T09:00:00+00:00",
         "last_fetch_at": "2026-12-05T09:00:00+00:00",
+        "next_fetch_at": "2026-12-05T09:02:00+00:00",
         "ok": True,
         "stale": False,
         "error": None,

@@ -88,9 +88,12 @@ live in each machine's config and in the deployment (dotfiles).
 
 ## 3. Flows
 
-### 3.1 First time in a project: `lantern init [--write]`
-`init` scans the project's `.md` files, leaving out README, CLAUDE.md, GEMINI.md, AGENTS.md, CHANGELOG, plans
-and git-ignored files. It proposes a `lantern.yaml` and prints what it would change in each note:
+### 3.1 First time in a project: `lantern init [paths…] [--write]`
+`init` scans the project's `.md` files, leaving out README, CLAUDE.md, GEMINI.md, AGENTS.md, CHANGELOG, plans,
+git-ignored files, hidden folders (`.claude/`, `.github/`) and source code (anything under a `src/` folder or in
+a Python package, a folder holding `__init__.py`). Given files or folders, it takes notes only from them; a path
+outside the project, or one holding no notes, is refused and nothing is proposed. It proposes a `lantern.yaml`
+and prints what it would change in each note:
 - add front matter if there is none;
 - add a fresh `id`;
 - take `title` from the first `# Heading` and remove that heading (the body has none, §6);
@@ -99,7 +102,12 @@ and git-ignored files. It proposes a `lantern.yaml` and prints what it would cha
   file isn't UTF-8 text: fix it by hand.
 
 Nothing is written without `--write`. It never touches files outside `root`, refuses files with uncommitted
-changes, and commits nothing. Trim the list, then commit `lantern.yaml` and the notes in the project.
+changes, and commits nothing. To leave notes out, name the ones to keep (`lantern init docs/learn --write`),
+then commit `lantern.yaml` and the notes in the project.
+
+The proposed `name` is the folder's name as a slug; when that is reserved or isn't a name (`lantern`, `2024`),
+`-notes` is added (`lantern-notes`), and a name with no letters or digits (`_`) becomes `notes`. The `title` is
+the folder's name with each word capitalised (`Lantern`).
 
 `lantern.yaml`:
 ```yaml
@@ -167,12 +175,11 @@ Lantern-Source: <project commit sha, or "uncommitted">
 
 ### 3.4 Reading
 - **Home page:** every project (title, summary, page count, last update) and recently updated pages. With
-  nothing published yet it says so and points to the guide. It links the gallery (and, once it exists, the
-  guide).
+  nothing published yet it says so and points to the guide.
 - **Project pages:** a project without an `index.md` gets one made for it (title, summary, page list).
 - **Search** covers every note's title, summary, tags, headings and text, plus the guide and the project
   pages Lantern makes, with maths as plain text (`\(\min(c, 2^n)\)` is found as `min(c, 2^n)`). Not code,
-  islands, charts, threads, the home page, the tags page or the gallery. Results show the project.
+  islands, charts, threads, the home page or the tags page. Results show the project.
 - **Tags:** one tags page, made by Lantern, and chips on each page.
 - **Dates:** a page's "last update" is the newest commit that touched its file. Dates are stored in UTC and
   shown in your local time.
@@ -236,7 +243,7 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 
 | Command | Does |
 |---|---|
-| `lantern init [--write]` | §3.1 |
+| `lantern init [paths…] [--write]` | §3.1 |
 | `lantern new "<title>" [--dir D] [--file F]` | §3.2 |
 | `lantern check [files…] [--json]` | Run the checker (§6) |
 | `lantern publish [-m M] [--dry-run] [--takeover]` | §3.3 |
@@ -248,6 +255,7 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 | `lantern auth` | Store or replace this machine's token (hidden prompt) |
 | `lantern setup [--repo URL] [--site URL]` | Show or set where this machine finds the notes repo and the site |
 | `lantern serve [--data D] [--host H] [--port P]` | Run the service: build and serve the site (§8); in the container |
+| `lantern --version` | Print the version, which `check-legion` compares with the service's (§15.2) |
 
 - **Exit codes:** 0 ok, 1 error, 2 check failed, 3 auth (token missing, expired or refused: "run `lantern auth`").
 - **Who's speaking**, for replies: `--as <name>`, else `LANTERN_AGENT` (set in each agent tool's settings by
@@ -343,8 +351,8 @@ Its parts are keyboard-reachable with visible focus and AA contrast; islands car
   A scoped npm package (the fonts, `@fontsource-variable/…`) sits in a folder named without its scope and
   records its full name as `package`. CI
   checks it; `check-updates` watches it.
-- The gallery (`/lantern/gallery/`, one example of everything, from `kit/gallery.md`) is the kit's test. It
-  passes the checker like any note, and the browser tests draw it.
+- The gallery (`tests/gallery.md`, one example of everything) is the kit's test. It passes the checker
+  like any note, and the browser tests publish it as a note and draw it. The site doesn't carry it.
 - Dates the site writes are in UTC; `lantern.js` shows them in the reader's time zone, with the full time
   on hover.
 
@@ -429,7 +437,9 @@ the theme's.
   in the middle and the light and dark toggle at the right; no site name, no tab bar and no footer. The
   logo is a lantern whose flame burns while the reader is active; after two minutes without input, or while the
   tab is in the background, it goes out (`data-lt-idle` on `<html>`, set by `lantern.js`), and it lights
-  again when they return. The left rail lists the home page, the projects and the tags page, each with an icon, the current
+  again when they return. The browser tab shows the logo, lit (`kit/favicon.svg`, in the light or dark
+  scheme's colours), and the page's title followed by "- Lantern"; the home page's tab reads just "Lantern".
+  The left rail lists the home page, the projects and the tags page, each with an icon, the current
   project open on its pages on one continuous line with the current page marked on it.
   The home page lists projects and recent updates as flat rows under mono labels. Below desktop width the
   drawer lists the projects, and on a phone code, tables, charts and diagrams stay inside the text's edges.
@@ -469,7 +479,7 @@ Python would otherwise ignore it).
 | `POST /api/threads` | `{note, page, quote, prefix, suffix, heading, body}` | `Thread` |
 | `POST /api/threads/<n>/messages` | `{body}` | `Message` (reopens a closed thread) |
 | `POST /api/threads/<n>/close` | `{}` | `Thread` |
-| `GET /api/status` | | `{version, commit, built_at, last_fetch_at, ok, stale, error, threads_ok, token_expires_at, token_expires_soon}` |
+| `GET /api/status` | | `{version, commit, built_at, last_fetch_at, next_fetch_at, ok, stale, error, threads_ok, token_expires_at, token_expires_soon}` |
 
 A `Thread` is its number, its `ThreadMeta` fields (§8.3), `open`, `closure` (how it was closed: `how`,
 `commit`, `note`; null while open) and its `messages`, the question first. A `Message` is `{author, html,
@@ -490,7 +500,8 @@ every threads request 503, "this service has no forge", and `threads_ok` is fals
   reloads it when a new site is swapped in. Writer and reader are the same code.
 - **`/api/status`** does its own judging: `ok` is true when there is a site and the last fetch and build
   both worked; `error` says what failed, the build first; `stale` is true when the last good fetch (or,
-  before one, the service's start) is over 15 minutes old; `token_expires_soon` within 30 days. So
+  before one, the service's start) is over 15 minutes old; `next_fetch_at` is when the next fetch is due (null
+  before the first); `token_expires_soon` within 30 days. So
   `check-legion` and the container health check only read flags. Other `/api/` paths answer a JSON 404;
   methods other than GET, HEAD and POST get the standard 501.
 
@@ -551,7 +562,7 @@ reader, and it's why `feedback` treats every message as data (§10.4).
 
 ### 8.4 Defaults, cache, backup, settings
 - **Fixed defaults** (constants in the code): poll every 120 s; build limit 5 minutes; one git command 10
-  minutes; fetch errors back off up to 30 minutes; thread cache 60 s; message body 10 KB; quote, prefix,
+  minutes; fetch errors back off up to 30 minutes, a refused token not at all; thread cache 60 s; message body 10 KB; quote, prefix,
   suffix and heading 500 characters each; request body 16 KB; writes 20 a minute and 200 a day (a write counts
   once it passes the checks, whatever GitHub then says). Port 8080.
 - **Cache:** a project's threads are fetched when one of its pages asks, and kept per project; a write
@@ -584,9 +595,9 @@ restarts) and `current`, a link to the build being served.
 3. Refuse a missing `meta.yaml`, or a format newer than this version knows ("upgrade lantern" banner).
 4. **Check** with the same checker as the CLI. Errors → keep the current site and report them (the first
    five, by file, line and rule).
-5. **Build the site model** (projects, pages, URLs, menu, tags, dates, the note index), adding the guide and
-   gallery from the package. Then **render** it with Zensical: write `zensical.toml` (the menu in order, an
-   explicit Markdown-extension list) and the pages, plus the kit and the gallery (§7.1), and run
+5. **Build the site model** (projects, pages, URLs, menu, tags, dates, the note index), adding the guide
+   from the package. Then **render** it with Zensical: write `zensical.toml` (the menu in order, an
+   explicit Markdown-extension list) and the pages, plus the kit (§7.1), and run
    `zensical build --strict` (a warning fails the build). Zensical handles callouts (`pymdownx.quotes`) and
    `.md` links with their anchors itself, and ` ```mermaid ` blocks become diagrams. The renderer adds the
    rest: each ` ```lantern-chart ` block as its chart, its data inlined (§7.2), `markdown` on `<details>` so their
@@ -602,9 +613,13 @@ restarts) and `current`, a link to the build being served.
 **On failure** (anything at all, an unexpected error included) the last good site stays up with a "This site is
 behind: the newest notes failed to build" banner, and `/api/status` reports it. A failed commit isn't retried
 until `origin/main` moves; when it moves back to the commit being served (a force-push), the failure clears.
-A failed fetch doesn't touch the site; `/api/status` reports it, and the wait doubles from 120 s up to 30
-minutes until a fetch works. A refused or missing token is reported with where the service reads it
-(`/run/lantern/token` or `LANTERN_TOKEN`), and a token file it can't read stops it at start.
+A failed fetch doesn't touch the site; `/api/status` reports it, with `next_fetch_at`, and the wait doubles
+from 120 s up to 30 minutes until a fetch works. A refused or missing token is reported, and logged, with where
+the service reads it (`/run/lantern/token` or `LANTERN_TOKEN`), and retried every 120 s without backing off,
+since the fix is usually made on GitHub (the token's repository access) and should show at once; a token file
+it can't read stops it at start. Before the first good build, pages say in one line that there is no site yet
+and why in general terms (the notes repo can't be fetched, or the notes failed to build); git's own words
+stay in `/api/status`, for whoever runs the service.
 
 One project's error blocks the whole build. That's accepted: `publish` runs the same checker on the same
 tree first, so this only happens on a direct push or a new checker version, and the banner names the
@@ -621,8 +636,12 @@ the same way.
 | Token | Lives in | Permissions |
 |---|---|---|
 | One per machine (Mac, Legion) | `~/.config/lantern/token` (600) | Contents read/write, Issues read/write (Metadata read is added automatically) |
-| Service | `/data/apps/lantern/secrets/token` (600), mounted read-only at `/run/lantern/token` | Contents read, Issues read/write |
+| Service | `/data/apps/lantern/secrets/token` (600); the folder is mounted read-only at `/run/lantern` | Contents read, Issues read/write |
 
+- **Creating one** (GitHub → Settings → Developer settings → Fine-grained tokens): an expiry date; Resource
+  owner: you; **Repository access: Only select repositories → `lantern-notes`** (the default, "Public
+  repositories", grants nothing on a private repo, and git then says "Write access to repository not granted"
+  even on a fetch); Repository permissions as in the table. Nothing else.
 - You create them in GitHub's settings, with an expiry date, and enter them through a hidden prompt in your
   own terminal (`lantern auth`, `apps/lantern/setup.sh token`), never through an agent.
 - **Agents can read the machine token**, on purpose: they run as you, and they need it to publish. The
@@ -698,6 +717,7 @@ would add no safety, since authorship is only a convention.
 - The image installs Python packages with `uv sync --locked` (registry packages are hash-checked; there are
   no git dependencies), from a base image pinned by digest. The CLI's one dependency (PyYAML) is resolved at
   install, not locked. Vendored JS and fonts are pinned in `kit/vendor/LOCK`.
+- CI's GitHub Actions are pinned by commit SHA, with the release as a comment.
 
 ---
 
@@ -734,7 +754,7 @@ src/lantern/
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
   kit/                   lantern.css (tokens, fonts, components), site.css (the theme's look),
                          lantern.js, threads.js (the thread panel), mermaid-look.js, vendor/ (+ LOCK: version,
-                         source, npm integrity and each file's sha256; licences), manifest.json, gallery.md
+                         source, npm integrity and each file's sha256; licences), manifest.json, favicon.svg (the tab icon)
   guide/ templates/      package data, read by the CLI and by site/model
 tests/
 ```
@@ -769,7 +789,7 @@ tests/
 
 **v1, tested on Lantern's own docs**
 - Commands in §5; the checker; the guide and template.
-- Kit: tokens, `lantern-chart`, the island API, the gallery.
+- Kit: tokens, `lantern-chart`, the island API, the gallery (a test).
 - Site: home page, search, menu, tags, phone layout, build-failure banner.
 - Threads on the page; `feedback`, `reply`, `resolve`; the daily export.
 - Deployment in dotfiles. Publish from both machines.
@@ -856,18 +876,18 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 | Machine token | `~/.config/lantern/token` (600), readable by agents on purpose (§10.1) |
 | Publish scratch clone | `~/.cache/lantern/lantern-notes`: disposable, never a source, holds no token |
 | Service data (Legion) | `/data/apps/lantern/data` → `/data` in the container: `repo/`, `builds/`, `current` (§9), `backup/` |
-| Service token (Legion) | `/data/apps/lantern/secrets/token` (600) → `/run/lantern/token`, read-only |
+| Service token (Legion) | `/data/apps/lantern/secrets/token` (600); the folder → `/run/lantern`, read-only (a folder, not the file: a file mount keeps the old file when the token is replaced) |
 
 `/data/apps/lantern` is 700 and blocked to agents. The live service never runs from a dev checkout.
 
 ### 15.2 dotfiles changes
 | File | Change |
 |---|---|
-| `apps/lantern/compose.yaml` | Service `lantern`, built from `https://github.com/<owner>/lantern.git#<commit>` (the one pin). The two mounts of §15.1, `LANTERN_REPO_URL` and `LANTERN_SITE_URL`, `user: "0:0"`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only: true` with a `/tmp` tmpfs and `HOME=/tmp/home`, own network shared only with Caddy, no host port, memory limit, log size cap, health check on `/api/status`, `restart: unless-stopped` |
+| `apps/lantern/compose.yaml` | Service `lantern`, built from `https://github.com/<owner>/lantern.git#<commit>` (the one pin). The two mounts of §15.1 (the data folder, and the secrets folder at `/run/lantern`), `LANTERN_REPO_URL` (the service reads no site address), `user: "0:0"`, `init: true`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only: true` with a `/tmp` tmpfs (`size=256m,nosuid`) and `HOME=/tmp` (a fresh tmpfs has no folders in it), own network shared only with Caddy, no host port, memory limit, `cpus: 2`, `pids_limit: 256`, log size cap, health check on `/api/status`, `restart: unless-stopped` |
 | `apps/lantern/setup.sh` | Folders (700); `token` mode (hidden prompt, written 600, then restarts the service); `check` mode. Same pattern as OrcaSlicer's |
 | `apps/caddy/Caddyfile` | `@lantern host lantern.<domain>` → `reverse_proxy lantern:8080` (Lantern's fixed port) |
 | `apps/caddy/compose.yaml`, `apps/compose.yaml`, `apps/up.sh` | Network, include, checks |
-| `install.sh tools` | `uv tool install git+https://github.com/<owner>/lantern@<commit>` (the same pin), `lantern setup --repo … --site …`, then `lantern auth` if no token |
+| `install.sh tools` | `uv tool install git+https://github.com/<owner>/lantern@<commit>` (the same pin; without a ref uv installs `main`), `lantern setup --repo … --site …`, then `lantern auth` if no token |
 | `claude/settings.shared.json` | Sandbox entries (§10.2); `LANTERN_AGENT=claude` in `env` |
 | Gemini and Codex settings | `LANTERN_AGENT` set the same way |
 | `claude/CLAUDE.md` + links to `~/.gemini/GEMINI.md`, `~/.codex/AGENTS.md` | The pointer line (§4) |
@@ -891,7 +911,7 @@ banner until the note is fixed and published. `check-legion` flags a CLI and ser
 
 **Upgrading Zensical** (a change to Lantern's own pin) needs a look check, because the look restyles the
 theme's internals (§7.5): run the browser tests, compare `theme/partials/header.html` with the new theme's
-header (and check that it and the drawer still include `partials/logo.html`), and look at the gallery and a note with a chart, a diagram and an island, light and dark, at desktop
+header (and check that it and the drawer still include `partials/logo.html`), and look at the gallery (published as a note) and a note with a chart, a diagram and an island, light and dark, at desktop
 and phone width. Say what changed in the pull request.
 
 ### 15.5 Uninstall

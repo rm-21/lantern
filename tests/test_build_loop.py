@@ -316,18 +316,27 @@ def test_building_the_served_commit_again_keeps_the_site_up(
     assert "orbit/" in served(again)
 
 
-def test_a_refused_token_says_where_the_service_reads_it(
-    tmp_path: Path, remote: Path, render: FakeRender, clock: Clock, monkeypatch: pytest.MonkeyPatch
+def test_a_refused_token_says_where_the_service_reads_it_and_is_retried_without_backing_off(
+    tmp_path: Path,
+    remote: Path,
+    render: FakeRender,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     push_from_elsewhere(remote, tmp_path, good_space())
     builder = service_builder(tmp_path, str(remote), render, clock)
     builder.poll()
 
     def fetch(self: Clone) -> str:
-        raise auth.AuthError("GitHub refused the token, or there is none: run `lantern auth`\nfatal: 401")
+        raise auth.AuthError(f"{auth.REFUSED}: run `lantern auth`\nfatal: 401", said="fatal: 401")
 
     monkeypatch.setattr(Clone, "fetch", fetch)
-    builder.poll()
+    waits = [builder.poll() for _ in range(4)]
+    assert waits == [build_loop.POLL_SECONDS] * 4  # a fix on GitHub's side is picked up at the next poll
+    assert builder.status().next_fetch_at == clock.now + timedelta(seconds=build_loop.POLL_SECONDS)
+    assert "lantern auth" not in caplog.text
+    assert auth.service_token_fix() in caplog.text
     error = builder.status().fetch_error or ""
     assert str(auth.SERVICE_TOKEN_FILE) in error
     assert auth.TOKEN_ENV in error

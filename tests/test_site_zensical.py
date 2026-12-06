@@ -164,7 +164,7 @@ def test_pages_lantern_makes(site: Path) -> None:
     meta = f'<span class="lt-meta">5 pages, last update {stamp}</span>'
     assert f'<a href="orbit/">Orbit &lt;i&gt;</a>Orbit &lt;i&gt; notes.{meta}' in home
     assert f'<li>{stamp}<a href="moon/x/">X</a><span class="lt-in">Moon</span></li>' in home
-    assert "<title>Home - Lantern</title>" in home
+    assert "<title>Lantern</title>" in home
     assert len(re.findall(r'<h2 id="[a-z-]+" class="lt-label">', home)) == 2  # the rows' labels, which site.css styles
     assert '<a href="moon/">Moon</a>' in home
     assert '<a href="orbit/a/">Merge &lt;b&gt;sort&lt;/b&gt;</a>' in home
@@ -207,7 +207,6 @@ def test_empty_space_renders_a_home_page(tmp_path: Path) -> None:
     root = write(tmp_path / "space", {".lantern/meta.yaml": "format: 1\n"})
     site = render(build_model(root, {}), tmp_path / "build", island_class=ISLAND_CLASS)
     assert "Nothing is published yet" in html(site, "/")
-    assert '<a href="lantern/gallery/">gallery</a>' in html(site, "/")
 
 
 def test_only_real_details_and_island_openers_are_marked() -> None:
@@ -340,9 +339,10 @@ def test_an_unclosed_chart_block_is_left_as_written() -> None:
     assert _prepare_body(body, ISLAND_CLASS, NOTE_PATH, Path()) == body
 
 
-def test_the_site_carries_the_kit_and_its_gallery(site: Path) -> None:
+def test_the_site_carries_the_kit(site: Path) -> None:
     kit = site / "lantern" / "kit"
     assert {path.name for path in kit.iterdir()} == {
+        "favicon.svg",
         "lantern.css",
         "lantern.js",
         "mermaid-look.js",
@@ -351,17 +351,16 @@ def test_the_site_carries_the_kit_and_its_gallery(site: Path) -> None:
         "vendor",
     }
     assert (kit / "vendor" / "mermaid" / "mermaid.min.js").is_file()
-    assert '<a href="lantern/gallery/">gallery</a>' in html(site, "/")
-    gallery = html(site, "/lantern/gallery/")
-    assert '<pre class="mermaid"><code>' in gallery
-    assert gallery.count('<figure class="lt-chart"') == 4
-    assert 'src="../kit/vendor/mermaid/mermaid.min.js"' in gallery
     assert 'type="module" src="../../lantern/kit/lantern.js"' in html(site, "/orbit/a/")
-    assert "lantern/gallery" not in json.dumps(json.loads((site / "search.json").read_text())["items"])
+    assert not (site / "lantern" / "gallery").exists()  # the gallery is the kit's test, not a page
 
 
 def test_every_page_wears_lanterns_look(site: Path) -> None:
     page = html(site, "/orbit/a/")
+    assert '<link rel="icon" href="../../lantern/kit/favicon.svg">' in page
+    assert '<link rel="icon" href="./lantern/kit/favicon.svg">' in html(site, "/")
+    assert "<title>Lantern</title>" in html(site, "/")  # not "Home - Lantern"
+    assert "<title>Tags - Lantern</title>" in html(site, "/tags/")
     assert 'class="lt-logo"' in page
     assert 'href="../../lantern/kit/site.css"' in page
     for font in ("schibsted-grotesk", "geist-mono"):  # the two every page uses, preloaded
@@ -392,15 +391,13 @@ def test_every_page_wears_lanterns_look(site: Path) -> None:
 def test_rough_js_and_the_hand_font_load_only_where_something_is_drawn_by_hand(site: Path) -> None:
     rough, hand = "vendor/roughjs/rough.js", "shantell-sans-latin-wght-normal.woff2"
     assert rough in html(site, "/orbit/a/")  # an island
-    assert rough in html(site, "/lantern/gallery/")  # charts
     assert rough not in html(site, "/tags/")
     assert hand in html(site, "/orbit/a/")
-    assert hand in html(site, "/lantern/gallery/")
     assert hand not in html(site, "/tags/")
     for drawn in ("/orbit/b/", "/moon/x/"):  # only a diagram, only maths
         assert hand in html(site, drawn), drawn
         assert rough not in html(site, drawn), drawn
     assert hand in html(site, "/moon/y/")  # only a chart
     assert rough in html(site, "/moon/y/")
-    gallery = html(site, "/lantern/gallery/")
-    assert gallery.index("mermaid.min.js") < gallery.index("mermaid-look.js")
+    diagram = html(site, "/orbit/b/")
+    assert diagram.index("mermaid.min.js") < diagram.index("mermaid-look.js")

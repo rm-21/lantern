@@ -18,6 +18,8 @@ from lantern.git_repo import Clone
 from lantern.service import app, build_loop, threads
 
 NOTE_ID = "01JF3K8V2M"
+GALLERY = (Path(__file__).parent / "gallery.md").read_text(encoding="utf-8")
+"""The kit's gallery: one example of everything a note can hold (DESIGN.md §7.1)."""
 
 type Files = Mapping[str, str | bytes]
 type Run = Callable[..., list[Finding]]

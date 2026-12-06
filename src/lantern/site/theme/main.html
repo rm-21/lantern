@@ -10,8 +10,16 @@
     every page uses are preloaded (and the hand font on a page that draws by hand), Mermaid is
     followed by the script that gives diagrams their hand-drawn look, and rough.js loads on pages
     with a chart or an island, which it sketches.
-    The theme's footer is left out. -#}
+    The theme's footer is left out. The tab reads "Lantern" on the home page, not "Home - Lantern";
+    its icon is the logo (kit/favicon.svg, set in zensical.toml). -#}
 {% extends "base.html" %}
+{% block htmltitle %}
+  {% if page.url == config.extra.lantern_home %}
+    <title>{{ config.site_name }}</title>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
 {% block extrahead %}
   {{ super() }}
   {% set kit = config.extra.lantern_kit %}

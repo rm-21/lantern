@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from helpers import git, write
 
-from lantern import git_repo
+from lantern import auth, git_repo
 from lantern.git_repo import GitError
 
 
@@ -48,3 +48,17 @@ def test_the_source_commit_is_head_only_when_the_folder_is_clean(tmp_path: Path,
     assert git_repo.source_commit(repo / "docs") is not None  # changes outside the folder don't count
     write(repo, {"docs/b.md": "new\n"})
     assert git_repo.source_commit(repo / "docs") is None
+
+
+@pytest.mark.parametrize(
+    ("said", "hinted"), [("Write access to repository not granted", True), ("Authentication failed", False)]
+)
+def test_a_token_that_cant_see_the_repo_is_told_to_check_its_repository_access(
+    tmp_path: Path, git_home: Path, said: str, hinted: bool
+) -> None:
+    # git repeats the missing repo's path in its error, so it reads as GitHub's refusal would
+    clone = git_repo.Clone(tmp_path / "clone", str(tmp_path / said), None, {})
+    with pytest.raises(auth.AuthError) as refused:
+        clone.clone()
+    assert (git_repo.REPO_ACCESS_FIX in str(refused.value)) == hinted
+    assert (git_repo.REPO_ACCESS_FIX in refused.value.said) == hinted  # what the service reports

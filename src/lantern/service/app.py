@@ -88,6 +88,7 @@ def status_document(status: build_loop.Status, now: datetime, health: threads.He
         "commit": status.commit,
         "built_at": _time(status.built_at),
         "last_fetch_at": _time(status.last_fetch_at),
+        "next_fetch_at": _time(status.next_fetch_at),
         "ok": status.ok,
         "stale": status.stale(now),
         "error": status.error,
@@ -365,7 +366,11 @@ def _placeholder(status: build_loop.Status) -> bytes:
     if status.error is None:
         message = "<p>Lantern is building the site. Reload in a minute.</p>"
     else:
-        message = f"<p>Lantern has no site yet:</p><pre>{html.escape(status.error)}</pre>"
+        # one short line for any reader; what git said stays in /api/status, for whoever runs the service
+        why = "the newest notes failed to build" if status.build_error else "the notes repo can't be fetched"
+        message = (
+            f'<p>Lantern has no site yet: {why}. The details are in <a href="{STATUS_PATH}">{STATUS_PATH}</a>.</p>'
+        )
     return f"<!DOCTYPE html>\n<title>Lantern</title>\n<h1>Lantern</h1>\n{message}\n".encode()
 
 

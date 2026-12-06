@@ -22,8 +22,26 @@ _TRACING = ("GIT_TRACE", "GIT_CURL_VERBOSE")
 """Prefixes of git's tracing variables, which would write headers to a log."""
 
 
+REFUSED = "GitHub refused the token, or there is none"
+"""How a refused token is reported, by the CLI and by the service alike."""
+
+
 class AuthError(Exception):
-    """The token is missing, expired or refused; the message says to run ``lantern auth``."""
+    """The token is missing, expired or refused; the message says to run ``lantern auth`` (the service words its own).
+
+    Attributes:
+        said: What git said when GitHub refused the token, with any hint; empty for other problems.
+    """
+
+    def __init__(self, message: str, said: str = "") -> None:
+        """Make the error.
+
+        Args:
+            message: What is wrong and what to do.
+            said: What git said, when GitHub refused the token.
+        """
+        super().__init__(message)
+        self.said = said
 
 
 def service_token_fix() -> str:
