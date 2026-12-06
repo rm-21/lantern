@@ -38,5 +38,11 @@ short; sharpen a rule rather than adding a second one.
   from pass to pass bounded (cap a retry counter, not only the wait computed from it).
 - Work that must follow an operation whatever happens (cleanup, making a cache due, clearing a status
   flag) goes in a `finally` or on every exit path, so a failure in any step still does it.
-- After a rename, search code, tests, comments and docs for the old name and the words it implied, and
-  update them in the same change.
+- After a rename, split or merge, search code, tests, comments and docs for the old name, the words it
+  implied, and every comment or summary that pointed at the old shape, and update them in the same
+  change.
+- A restyle of a third-party component is tested over every variant the library has, enumerated from
+  the library rather than from the ones in hand: each kind it draws, its hover and focus states, and
+  its pseudo-elements.
+- Anything that animates is tested both ways (entering and leaving a state, and that the initial state
+  doesn't animate) at every breakpoint whose rules differ, measured frame by frame.

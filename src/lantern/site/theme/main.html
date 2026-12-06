@@ -4,25 +4,45 @@
     Mermaid before the theme's bundle, which draws diagrams with a global mermaid and would
     otherwise load its own from a CDN. lantern.js is a module, so it runs after the page is parsed,
     before the islands' own module scripts. Every note page wraps its content in the page
-    contract's element; lantern.js reads only that, never the theme's HTML. -#}
+    contract's element; lantern.js reads only that, never the theme's HTML.
+
+    The look (DESIGN.md §7.5): site.css restyles the theme with the kit's tokens, the two fonts
+    every page uses are preloaded (and the hand font on a page that draws by hand), Mermaid is
+    followed by the script that gives diagrams their hand-drawn look, and rough.js loads on pages
+    with a chart or an island, which it sketches.
+    The theme's footer is left out. -#}
 {% extends "base.html" %}
 {% block extrahead %}
   {{ super() }}
   {% set kit = config.extra.lantern_kit %}
   {% set content = page.content or "" %}
+  {#- What the page holds, each found once; the libraries and the hand font follow from these. -#}
+  {% set chart = 'class="lt-chart"' in content %}
+  {% set island = config.extra.lantern_island in content %}
+  {% set diagram = 'class="mermaid"' in content %}
+  {% set maths = 'class="arithmatex"' in content %}
+  {% for font in ["schibsted-grotesk", "geist-mono"] + (["shantell-sans"] if chart or island or diagram or maths else []) %}
+    <link rel="preload" href="{{ (kit ~ 'vendor/' ~ font ~ '/' ~ font ~ '-latin-wght-normal.woff2') | url }}" as="font" type="font/woff2" crossorigin>
+  {% endfor %}
   <link rel="stylesheet" href="{{ (kit ~ 'lantern.css') | url }}">
-  {% if 'class="mermaid"' in content %}
+  <link rel="stylesheet" href="{{ (kit ~ 'site.css') | url }}">
+  {% if diagram %}
     <script src="{{ (kit ~ 'vendor/mermaid/mermaid.min.js') | url }}"></script>
+    <script src="{{ (kit ~ 'mermaid-look.js') | url }}"></script>
   {% endif %}
-  {% if 'class="arithmatex"' in content %}
+  {% if maths %}
     <link rel="stylesheet" href="{{ (kit ~ 'vendor/katex/katex.min.css') | url }}">
     <script src="{{ (kit ~ 'vendor/katex/katex.min.js') | url }}"></script>
   {% endif %}
-  {% if 'class="lt-chart"' in content %}
+  {% if chart %}
     <script src="{{ (kit ~ 'vendor/chart.js/chart.umd.min.js') | url }}"></script>
+  {% endif %}
+  {% if chart or island %}
+    <script src="{{ (kit ~ 'vendor/roughjs/rough.js') | url }}"></script>
   {% endif %}
   <script type="module" src="{{ (kit ~ 'lantern.js') | url }}"></script>
 {% endblock %}
+{% block footer %}{% endblock %}
 {% block content %}
   {% if page.meta and page.meta.lantern_note %}
     <div data-lantern-note="{{ page.meta.lantern_note }}" data-lantern-page="{{ page.meta.lantern_page }}">

@@ -13,8 +13,9 @@ predicts. The renderer adds only what it can't:
 - the pages Lantern makes: the home page, the tags page and the gallery, all left out of search, and
   project pages for projects without an ``index.md``;
 - theme overrides (``theme/``): the page contract's wrapper, the last-update date, tag chips
-  linking to the tags page, and the kit: ``lantern.css`` and ``lantern.js`` on every page, and the
-  vendored Mermaid, KaTeX and Chart.js only on the pages that use them;
+  linking to the tags page, the header (logo, search and the light and dark toggle), the lantern
+  logo, and the kit: ``lantern.css``, ``site.css`` and ``lantern.js`` on every page, and the
+  vendored Mermaid, KaTeX, Chart.js and rough.js only on the pages that use them;
 - the kit's files under ``/lantern/kit/``;
 - each ``lantern-chart`` block as the chart's element, its data (from the block or its data file)
   inlined as JSON for ``lantern.js`` to draw, with a table of it for readers without scripts.
@@ -74,13 +75,14 @@ pymdownx.superfences.custom_fences = [
 pymdownx.quotes.callouts = true
 """
 
-# The theme: no web fonts (they load from Google, which the CSP blocks), the light and dark toggle,
-# and a sidebar pruned to the current section, which keeps pages small on a big site.
+# The theme: no web fonts from Google (the CSP blocks them; the kit serves its own), the light and
+# dark toggle, and a sidebar pruned to the current section, which keeps pages small on a big site:
+# the left rail lists the home page, the projects (the current one open on its pages) and the tags page.
 _THEME = f"""\
 [project.theme]
 custom_dir = "{OVERRIDES_DIR}"
 font = false
-features = ["navigation.sections", "navigation.indexes", "navigation.prune", "search.highlight"]
+features = ["navigation.indexes", "navigation.prune", "search.highlight"]
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme)"
@@ -164,7 +166,7 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
             _write(docs / page.path, _note_page(page, island_class, model.root))
         if project.menu.index is None:
             _write(docs / project.index_path, _project_page(project))
-    (out / "zensical.toml").write_text(_config(model), encoding="utf-8")
+    (out / "zensical.toml").write_text(_config(model, island_class), encoding="utf-8")
     try:
         result = subprocess.run(
             [sys.executable, "-m", "zensical", "build", "--strict"],
@@ -326,20 +328,22 @@ def _home_page(model: SiteModel) -> str:
     if not model.projects:
         parts.append("<p>Nothing is published yet. Publish a project with <code>lantern publish</code>.</p>\n")
         return "".join([*parts, gallery])
-    parts.append('<h2 id="projects">Projects</h2>\n<ul class="lt-projects">\n')
+    parts.append('<h2 id="projects" class="lt-label">Projects</h2>\n<ul class="lt-projects">\n')
     for project in model.projects:
         count = len(project.pages)
         pages = "1 page" if count == 1 else f"{count} pages"
         updated = "" if project.updated is None else f", last update {_date(project.updated)}"
         link = _link(here, project.url, project.title)
-        parts.append(f"<li>{link}: {html.escape(project.summary)} ({pages}{updated})</li>\n")
+        parts.append(f'<li>{link}{html.escape(project.summary)}<span class="lt-meta">{pages}{updated}</span></li>\n')
     parts.append("</ul>\n")
     if recent := model.recent():
         titles = {project.name: project.title for project in model.projects}
-        parts.append('\n<h2 id="recently-updated">Recently updated</h2>\n<ul class="lt-recent">\n')
+        parts.append('\n<h2 id="recently-updated" class="lt-label">Recently updated</h2>\n<ul class="lt-recent">\n')
         for page in recent:
             link = _link(here, page.url, page.meta.title)
-            parts.append(f"<li>{link} in {html.escape(titles[page.project])}, {_date(page.updated)}</li>\n")
+            parts.append(
+                f'<li>{_date(page.updated)}{link}<span class="lt-in">{html.escape(titles[page.project])}</span></li>\n'
+            )
         parts.append("</ul>\n")
     return "".join([*parts, gallery])
 
@@ -401,7 +405,7 @@ def _nav_section(section: Section, index: PurePosixPath | None) -> str:
     return _nav_entry(section.title, "[" + ", ".join(entries) + "]")
 
 
-def _config(model: SiteModel) -> str:
+def _config(model: SiteModel, island_class: str) -> str:
     nav = [_nav_entry(HOME_TITLE, _toml_string(str(HOME_PAGE)))]
     nav += [_nav_section(project.menu, project.index_path) for project in model.projects]
     nav.append(_nav_entry(TAGS_TITLE, _toml_string(str(TAGS_PAGE))))
@@ -414,5 +418,6 @@ def _config(model: SiteModel) -> str:
         "\n[project.extra]\n"
         f"lantern_tags = {_toml_string(space.url_of(TAGS_PAGE).lstrip('/'))}\n"
         f'lantern_kit = "{KIT_DIR}/"\n'
+        f"lantern_island = {_toml_string(island_class)}\n"
     )
     return f"{project}\n{_THEME}\n{_EXTENSIONS}"

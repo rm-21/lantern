@@ -4,6 +4,7 @@ The site is built once with the real checker and Zensical, and served by ``make_
 fake forge. Playwright drives Chromium; axe checks accessibility.
 """
 
+import itertools
 import json
 import re
 import time
@@ -15,7 +16,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 from axe_playwright_python.sync_playwright import Axe
 from helpers import NOTE_ID, Clock, FakeForge, clone_at, free_port, note, project_file, serve_app, write
-from playwright.sync_api import Browser, ConsoleMessage, Page, Playwright, Request, Route, sync_playwright
+from playwright.sync_api import Browser, ConsoleMessage, Page, Playwright, Request, Route, expect, sync_playwright
 
 from lantern.check import check, errors, folder_tree, load_manifest
 from lantern.forge.base import READER, Closure, Message, Thread, ThreadMeta
@@ -166,6 +167,13 @@ def vendored(page: Page) -> list[str]:
     return sorted(url.split("/vendor/", 1)[1] for url in urls if "/vendor/" in url)
 
 
+def draw_charts(page: Page) -> None:
+    """Scroll each chart into view, where it is drawn, and wait until every one is."""
+    for figure in page.locator("figure.lt-chart").all():
+        figure.scroll_into_view_if_needed()
+    until(lambda: page.evaluate("[...document.querySelectorAll('.lt-chart-box canvas')].every(c => Chart.getChart(c))"))
+
+
 def until(condition: Callable[[], object], seconds: float = 5) -> None:
     """Wait for a condition checked from here: the CSP refuses the eval behind Playwright's wait_for_function."""
     deadline = time.monotonic() + seconds
@@ -227,7 +235,7 @@ def test_the_gallery_draws_charts_diagrams_maths_and_islands_from_the_site_alone
     page.wait_for_selector("div.mermaid")
     assert page.locator("pre.mermaid").count() == 0
     assert page.locator(".lt-chart-box canvas").count() == 4
-    assert page.evaluate("[...document.querySelectorAll('.lt-chart-box canvas')].every(c => Chart.getChart(c))")
+    draw_charts(page)
     assert page.locator(".katex").count() >= 2
     assert page.locator(".katex-display").count() == 1
     island = page.get_by_role("group", name="Parts merging pairwise")
@@ -244,34 +252,37 @@ def test_the_gallery_draws_charts_diagrams_maths_and_islands_from_the_site_alone
 
 def test_each_chart_type_is_drawn_from_its_data(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
-    page.locator(".lt-chart-box canvas").first.wait_for()
+    draw_charts(page)
     drawn = page.evaluate(
         """[...document.querySelectorAll('.lt-chart-box canvas')].map(canvas => {
-          const { config, options } = Chart.getChart(canvas);
+          const chart = Chart.getChart(canvas);
+          const { config, options } = chart;
           const first = config.data.datasets[0];
-          return [config.type, first.data, first.fill, options.plugins.legend.display, options.scales.x.type,
-                  options.scales.y.title.text, canvas.getAttribute('aria-label')];
+          return [config.type, first.data, first.ltShade, options.plugins.legend.display, options.scales.x.type,
+                  options.scales.y.title.text, canvas.getAttribute('aria-label'), config.plugins.map(p => p.id)];
         })"""
     )
+    sketched = ["ltRough"]  # the marks are drawn by hand, with rough.js
     assert drawn == [
-        ["line", [120, 150, 135, 170, 160], False, True, "category", "Requests", "Requests per day"],
-        ["bar", [12, 8, 5], False, False, "category", "Notes", "Notes per project"],
-        ["line", [40, 55, None, 70, 76], "origin", False, "category", "Hits", "Cache hits"],
+        ["line", [120, 150, 135, 170, 160], 0, True, "category", "Requests", "Requests per day", sketched],
+        ["bar", [12, 8, 5], 0, False, "category", "Notes", "Notes per project", sketched],
+        ["line", [40, 55, None, 70, 76], 0.6, False, "category", "Hits", "Cache hits", sketched],
         [
             "scatter",
             [{"x": 100, "y": 0.4}, {"x": 250, "y": 0.9}, {"x": 400, "y": 1.3}, {"x": 600, "y": 2.4}],
-            False,
+            0,
             False,
             "linear",
             "Seconds",
             "Size against build time",
+            sketched,
         ],
     ]
 
 
 def test_a_chart_fills_the_width_of_the_text(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
-    page.locator(".lt-chart-box canvas").first.wait_for()
+    draw_charts(page)
     widths = page.evaluate(
         """[...document.querySelectorAll('figure.lt-chart')].map(figure =>
           [figure.getBoundingClientRect().width, figure.parentElement.getBoundingClientRect().width])"""
@@ -282,15 +293,331 @@ def test_a_chart_fills_the_width_of_the_text(site: Site, browser: Browser) -> No
 
 def test_charts_and_drawings_follow_a_switch_between_light_and_dark(site: Site, browser: Browser) -> None:
     page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
-    page.locator(".lt-chart-box canvas").first.wait_for()
+    draw_charts(page)
     line = "Chart.getChart(document.querySelector('.lt-chart-box canvas')).data.datasets[0].borderColor"
+    first = "Chart.getChart(document.querySelector('.lt-chart-box canvas'))"
+    page.evaluate(f"window.drawnFirst = {first}")
     series = "getComputedStyle(document.body).getPropertyValue('--lt-series-1').trim()"
     drawing = "document.querySelector('#gallery-merge canvas').toDataURL()"
     light, before = page.evaluate(line), page.evaluate(drawing)
     assert light == page.evaluate(series)
     page.evaluate("document.body.setAttribute('data-md-color-scheme', 'slate')")
     until(lambda: page.evaluate(line) == page.evaluate(series) != light)
+    assert page.evaluate(f"{first} === window.drawnFirst")  # recoloured in place, not drawn and grown in again
+    assert page.evaluate(f"{first}.options.animation !== false")  # so hover still glides between points
     until(lambda: page.evaluate(drawing) != before)
+    assert watched.problems == []
+
+
+def test_a_foldable_callout_wears_the_kits_chevron_not_the_themes_icon(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    callout = """() => {
+      const details = document.createElement('details');
+      details.className = 'note';  // as `??? note` writes it
+      details.innerHTML = '<summary>A note</summary><p>Text.</p>';
+      document.querySelector('article.md-typeset').append(details);
+      const icon = getComputedStyle(details.querySelector('summary'), '::before');
+      return [icon.maskImage, icon.backgroundColor, icon.borderRightStyle];
+    }"""
+    assert page.evaluate(callout) == ["none", "rgba(0, 0, 0, 0)", "solid"]
+
+
+def test_a_foldable_section_slides_open_and_shut_without_a_jump(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    summary = page.locator(".md-typeset details > summary").first
+    summary.scroll_into_view_if_needed()
+    outer = "s => s.getBoundingClientRect().height + parseFloat(getComputedStyle(s).marginBottom)"
+    record = """d => new Promise(done => {
+      const heights = [d.getBoundingClientRect().height], start = performance.now();
+      const tick = () => {
+        heights.push(d.getBoundingClientRect().height);
+        performance.now() - start < 700 ? requestAnimationFrame(tick) : done(heights);
+      };
+      requestAnimationFrame(tick);
+    })"""
+    closed = summary.evaluate(outer)
+    for _ in ("open", "shut"):
+        heights = page.locator(".md-typeset details").first.evaluate(
+            f"d => {{ const moving = ({record})(d); d.querySelector('summary').click(); return moving }}"
+        )
+        steps = [abs(b - a) for a, b in itertools.pairwise(heights) if abs(b - a) > 0.05]
+        assert len(steps) > 5, steps  # it moved over several frames
+        assert steps[0] > steps[1] - 2, steps  # easing out from the first frame: no jump before the slide
+        assert steps[-1] < 1, steps  # and settled, rather than jumping at the end
+        assert summary.evaluate(outer) == closed  # only the body slides; the summary keeps its size
+
+
+def test_a_switch_between_light_and_dark_is_instant_everywhere(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    colors = """async () => {
+      const link = document.querySelector('.md-typeset a');
+      const icon = document.querySelector('.md-sidebar--primary [data-md-level="0"] > ul > li > a');
+      const now = () => [getComputedStyle(link).color, getComputedStyle(icon, '::before').backgroundColor];
+      document.body.setAttribute('data-md-color-scheme', 'slate');
+      await new Promise(requestAnimationFrame);
+      const first = now();
+      await new Promise(done => setTimeout(done, 400));
+      return [first, now()];
+    }"""
+    first, settled = page.evaluate(colors)
+    assert first == settled  # no fade, a link's or a rail icon's, trailing behind the rest of the page
+
+
+def test_the_logos_flame_goes_out_while_the_reader_is_away_and_lights_on_their_return(
+    site: Site, browser: Browser
+) -> None:
+    page, _ = watched_page(browser, site.base)
+    page.clock.install()
+    page.goto(f"{site.base}/")
+    idle = "document.documentElement.hasAttribute('data-lt-idle')"
+    page.clock.fast_forward("01:50")
+    assert not page.evaluate(idle)
+    page.mouse.move(100, 300)  # input restarts the wait
+    page.clock.fast_forward("01:50")
+    assert not page.evaluate(idle)
+    page.clock.fast_forward("00:20")
+    assert page.evaluate(idle)
+    flame = page.locator(".md-header .lt-logo .flame")
+    page.clock.resume()
+    expect(flame).to_have_css("opacity", "0")  # gone out
+    paused = "[...document.querySelector('.md-header .lt-logo').getAnimations({ subtree: true })].map(a => a.playState)"
+    assert set(page.evaluate(paused)) == {"paused"}  # out, it draws no frames
+    page.mouse.move(200, 300)
+    assert not page.evaluate(idle)
+    expect(flame).to_have_css("opacity", "1")  # alight again
+    hide = """hidden => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }"""
+    page.evaluate(hide, True)
+    assert page.evaluate(idle)  # out at once in a background tab
+    page.evaluate(hide, False)
+    assert not page.evaluate(idle)  # and alight when the reader comes back to it
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+def test_the_thread_panel_slides_out_as_it_slid_in_and_the_toolbar_moves_with_it(
+    site: Site, browser: Browser, width: int
+) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": width, "height": 800})
+    toggle = page.locator(".lt-toolbar .lt-button", has_text="Threads")
+    expect(page.locator(".lt-toolbar")).to_have_css("animation-name", "none")  # still as the page loads
+    record = """async button => {
+      const panel = document.querySelector('.lt-panel'), bar = document.querySelector('.lt-toolbar'), seen = [];
+      button.click();
+      for (let i = 0; i < 30; i++) {
+        await new Promise(requestAnimationFrame);
+        const box = bar.getBoundingClientRect();
+        seen.push([getComputedStyle(panel).transform, getComputedStyle(panel).opacity,
+                   Math.round(box.right), getComputedStyle(bar).opacity]);
+      }
+      return seen;
+    }"""
+    for _ in ("open", "shut"):
+        frames = toggle.evaluate(record)
+        slides = {transform for transform, *_ in frames if transform != "none"}
+        fades = {opacity for _, opacity, *_ in frames if opacity not in ("0", "1")}
+        assert len(slides) > 3, frames  # it slides over several frames, both ways
+        assert len(fades) > 3, frames  # and fades
+        if width > 600:  # the toolbar glides beside it rather than jumping
+            assert len({right for *_, right, _ in frames}) > 3, frames
+        else:  # it moves between the bottom and the top of the screen, fading in where it lands
+            assert len({bar for *_, bar in frames if bar not in ("0", "1")}) > 3, frames
+
+
+def test_nothing_moves_for_a_reader_who_asks_for_reduced_motion(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/lantern/gallery/", reduced_motion="reduce")
+    draw_charts(page)
+    assert (
+        page.evaluate(
+            "[...document.querySelectorAll('.lt-chart-box canvas')].map(c => Chart.getChart(c).options.animation)"
+        )
+        == [False] * 4
+    )
+    moving = """[...document.querySelectorAll('body *')].filter(element => {
+      const style = getComputedStyle(element);
+      return style.animationName !== 'none' || parseFloat(style.transitionDuration) > 0;
+    }).length"""
+    assert page.evaluate(moving) == 0
+    opened = """async d => {
+      d.open = true;
+      await new Promise(requestAnimationFrame);
+      const first = d.getBoundingClientRect().height;
+      await new Promise(done => setTimeout(done, 400));
+      return first === d.getBoundingClientRect().height;
+    }"""
+    assert page.locator(".md-typeset details").first.evaluate(opened)  # a foldable section opens at once
+
+
+def test_without_rough_js_charts_and_islands_are_drawn_plain(site: Site, browser: Browser) -> None:
+    page, watched = watched_page(browser, site.base)
+    page.route("**/vendor/roughjs/rough.js", lambda route: route.fulfill(body="", content_type="text/javascript"))
+    page.goto(f"{site.base}/lantern/gallery/")
+    draw_charts(page)
+    assert (
+        page.evaluate(
+            "[...document.querySelectorAll('.lt-chart-box canvas')].map(c => Chart.getChart(c).config.plugins.length)"
+        )
+        == [0] * 4
+    )
+    until(lambda: page.evaluate("document.querySelector('#gallery-merge canvas').width > 0"))
+    font = "document.querySelector('#gallery-merge canvas').getContext('2d').font"
+    assert "Shantell Sans" in page.evaluate(font)  # its text in the hand font, as when sketched
+    assert watched.problems == []
+
+
+def test_without_the_hand_font_charts_and_diagrams_are_still_drawn(site: Site, browser: Browser) -> None:
+    page, _ = watched_page(browser, site.base)
+    page.route("**/shantell-sans/*", lambda route: route.fulfill(status=404, body=""))
+    page.goto(f"{site.base}/lantern/gallery/")
+    draw_charts(page)  # in the next font
+    page.wait_for_selector("div.mermaid")
+
+
+def test_an_islands_drawing_is_drawn_again_once_the_hand_font_arrives(site: Site, browser: Browser) -> None:
+    page, _ = watched_page(browser, site.base)
+    held: list[Route] = []
+    page.route("**/shantell-sans/*", lambda route: held.append(route))
+    page.goto(f"{site.base}/lantern/gallery/", wait_until="domcontentloaded")
+    count = """() => {
+      const canvas = document.body.appendChild(document.createElement('canvas'));
+      window.paints = 0;
+      lantern.draw(canvas, () => window.paints++);
+    }"""
+    until(lambda: page.evaluate("typeof lantern === 'object'"))
+    page.evaluate(count)
+    page.wait_for_timeout(300)
+    before = page.evaluate("paints")
+    for route in held:
+        route.continue_()
+    page.unroute("**/shantell-sans/*")
+    until(lambda: page.evaluate("paints") > before)  # drawn again, now in the hand font
+
+
+def test_charts_are_drawn_as_they_scroll_into_view_without_moving_the_page(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/lantern/gallery/", viewport={"width": 1280, "height": 600})
+    last = page.locator("figure.lt-chart").last
+    page.wait_for_load_state("load")
+    assert not last.evaluate("f => Chart.getChart(f.querySelector('canvas'))")  # below the fold: not yet
+    height = last.evaluate("f => f.getBoundingClientRect().height")
+    last.scroll_into_view_if_needed()
+    until(lambda: last.evaluate("f => Chart.getChart(f.querySelector('canvas')) !== undefined"))
+    assert last.evaluate("f => f.getBoundingClientRect().height") == height  # its room was kept for it
+    hover = "f => Chart.getChart(f.querySelector('canvas')).tooltip.options.animation.duration"
+    assert last.evaluate(hover) == 150  # the tooltip follows the pointer at the kit's --lt-quick, as every hover
+
+
+@pytest.mark.parametrize("url", ["/orbit/", NOTE_URL])
+def test_a_page_rises_in_title_first_then_its_summary_then_the_rest(site: Site, browser: Browser, url: str) -> None:
+    page, _ = open_page(browser, f"{site.base}{url}")
+    delays = """() => ['h1', '.lt-summary', '.lt-summary + *', '[data-lantern-note]'].map(selector => {
+      const element = document.querySelector(`.md-content__inner ${selector}`);
+      return element && [getComputedStyle(element).animationName, getComputedStyle(element).animationDelay];
+    })"""
+    title, summary, rest, wrapper = page.evaluate(delays)
+    assert (title, summary, rest) == (["lt-rise", "0s"], ["lt-rise", "0.04s"], ["lt-rise", "0.08s"])
+    assert wrapper in (None, ["none", "0s"])  # a note's wrapper stays still, so its blocks don't fade twice
+
+
+def test_every_block_sits_the_same_close_distance_under_its_heading(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/lantern/gallery/")
+    page.wait_for_timeout(500)  # the page has risen in
+    gaps = """() => Object.fromEntries([...document.querySelectorAll('.md-content :is(h2, h3)')].map(heading => {
+      const next = heading.nextElementSibling;
+      const gap = next.getBoundingClientRect().top - heading.getBoundingClientRect().bottom;
+      return [next.tagName + '.' + next.classList[0], gap];
+    }))"""
+    measured = page.evaluate(gaps)
+    assert {"DIV.mermaid", "DETAILS.undefined", "DIV.highlight", "P.undefined"} <= measured.keys()
+    assert max(measured.values()) - min(measured.values()) < 1, measured
+
+
+@pytest.mark.parametrize(
+    ("url", "first", "then"), [("/lantern/gallery/", "text", "callouts"), (NOTE_URL, "why-limits-exist", "backing-off")]
+)
+def test_a_linked_heading_glows_and_doesnt_fade_in_again_once_another_is(
+    site: Site, browser: Browser, url: str, first: str, then: str
+) -> None:
+    page, _ = open_page(browser, f"{site.base}{url}")
+    page.wait_for_timeout(500)  # the page has risen in
+    fades = """async ([first, then]) => {
+      location.hash = '#' + first;
+      await new Promise(done => setTimeout(done, 300));
+      const heading = document.getElementById(first);
+      const seen = [getComputedStyle(heading).animationName];
+      location.hash = '#' + then;
+      for (let i = 0; i < 10; i++) {
+        await new Promise(requestAnimationFrame);
+        seen.push(getComputedStyle(heading).opacity);
+      }
+      return seen;
+    }"""
+    glowing, *opacities = page.evaluate(fades, [first, then])
+    assert "lt-target" in glowing  # the linked heading glows
+    assert set(opacities) == {"1"}  # and doesn't fade in again once another is linked
+
+
+def test_diagrams_are_drawn_by_hand_in_the_kits_colours(site: Site, browser: Browser) -> None:
+    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page.wait_for_selector("div.mermaid")
+    config = "(({ look, fontFamily }) => [look, fontFamily])(mermaid.mermaidAPI.getConfig())"
+    assert page.evaluate(config) == ["handDrawn", '"Shantell Sans", cursive']
+    svg = page.evaluate("mermaid.render('probe', 'graph LR\\n a --> b').then(drawn => drawn.svg)")
+    assert "var(--md-mermaid-node-bg-color)" in svg  # the theme's colours, so it follows light and dark
+    assert "min-width:" in svg  # wide diagrams scroll rather than shrink
+    assert watched.problems == []
+
+
+DIAGRAMS = {
+    "flowchart": "graph LR\n subgraph G[A group]\n a[One] --> b{Two}\n end\n b -->|yes| c",
+    "sequence": "sequenceDiagram\n A->>B: hi\n Note over B: a note\n B-->>A: back",
+    "class": 'classDiagram\n A <|-- B\n A : +int x\n note for A "a note"',
+    "state": "stateDiagram-v2\n [*] --> A\n state A {\n [*] --> B\n }\n A --> C\n note right of C : a note",
+    "entities": "erDiagram\n CUSTOMER ||--o{ ORDER : places\n CUSTOMER {\n string name\n int id\n }",
+    "gantt": "gantt\n dateFormat YYYY-MM-DD\n section One\n a :done, a1, 2026-01-01, 3d\n b :active, b1, after a1, 3d"
+    "\n section Two\n c :crit, c1, after b1, 2d\n d : d1, after c1, 2d",
+    "pie": 'pie title Pets\n "Dogs" : 40\n "Cats" : 30\n "Rats" : 20',
+    "mindmap": "mindmap\n root((Root))\n  One\n   A\n  Two\n  Three",
+    "timeline": "timeline\n title History\n 2024 : One\n 2025 : Two : Three\n 2026 : Four",
+    "git": 'gitGraph\n commit\n branch dev\n commit\n checkout main\n commit tag: "v1"\n merge dev',
+    "quadrant": "quadrantChart\n title Reach\n x-axis Low --> High\n y-axis Low --> High"
+    "\n A: [0.3, 0.6]\n B: [0.7, 0.2]",
+    "journey": "journey\n title A day\n section Morning\n  Wake: 3: Me\n  Tea: 5: Me, You"
+    "\n section Evening\n  Read: 4: You",
+    "xy": "xychart-beta\n title Sales\n x-axis [a, b, c]\n y-axis 0 --> 10\n bar [3, 7, 5]\n line [2, 6, 8]",
+    "requirement": "requirementDiagram\n requirement r {\n id: 1\n text: a need\n }\n element e {\n type: x\n }"
+    "\n e - satisfies -> r",
+}
+
+
+@pytest.mark.parametrize("scheme", ["default", "slate"])
+@pytest.mark.parametrize("kind", DIAGRAMS)
+def test_every_kind_of_diagram_is_drawn_in_the_kits_colours(
+    site: Site, browser: Browser, kind: str, scheme: str
+) -> None:
+    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page.wait_for_selector("div.mermaid")
+    page.evaluate("scheme => document.body.setAttribute('data-md-color-scheme', scheme)", scheme)
+    foreign = """async source => {
+      const { svg } = await mermaid.render('probe', source);
+      const host = Object.assign(document.createElement('div'), { className: 'mermaid', innerHTML: svg });
+      document.querySelector('article.md-typeset').append(host);
+      const kit = ['--md-mermaid-node-bg-color', '--md-mermaid-node-fg-color', '--md-mermaid-edge-color',
+        '--md-mermaid-label-fg-color', '--md-mermaid-label-bg-color', '--lt-wash-strong', '--lt-warning',
+        '--lt-warning-background', '--lt-on-accent', '--lt-text', '--lt-muted', '--lt-faint', '--lt-background',
+        ...[1, 2, 3, 4, 5, 6].map(n => `--lt-series-${n}`)].map(name => {
+        const probe = host.appendChild(document.createElement('i'));
+        probe.style.color = `var(${name})`;
+        return getComputedStyle(probe).color;
+      });
+      const allowed = new Set([...kit, 'none', 'rgba(0, 0, 0, 0)']);
+      return [...new Set([...host.querySelectorAll('svg *')].flatMap(element => {
+        const style = getComputedStyle(element);
+        return [style.fill, style.stroke, style.color].filter(colour => !allowed.has(colour))
+          .map(colour => `${element.tagName}.${element.getAttribute('class')}: ${colour}`);
+      }))];
+    }"""
+    assert page.evaluate(foreign, DIAGRAMS[kind]) == []  # no colour of Mermaid's own, nor a marker
     assert watched.problems == []
 
 
@@ -305,15 +632,43 @@ def test_the_island_api_names_what_it_cant_find_and_gives_drawings_a_name(site: 
     assert (canvas.get_attribute("role"), canvas.get_attribute("aria-label")) == ("img", "Parts merging pairwise")
 
 
+def test_islands_are_sketched_unless_turned_off_or_too_busy(site: Site, browser: Browser) -> None:
+    page, watched = open_page(browser, f"{site.base}/lantern/gallery/")
+    page.get_by_role("group", name="Parts merging pairwise").wait_for()
+    sketch = """(id, shapes, attributes = {}) => {
+      const element = Object.assign(document.createElement('div'), { id, className: 'lt-island' });
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+      element.append(Object.assign(document.createElement('canvas'), { className: 'lt-canvas' }));
+      document.querySelector('#gallery-merge').after(element);
+      element.ltDrawn = [];
+      lantern.draw(element.querySelector('canvas'), (ctx, { width, colors }) => {
+        element.ltDrawn.push(ctx === ctx.canvas.getContext('2d') ? 'plain' : 'sketched');
+        ctx.fillStyle = colors.series[0];
+        for (let i = 0; i < shapes; i++) ctx.fillRect((i * 7) % width, 10 + 7 * Math.floor((i * 7) / width), 5, 5);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(40, 80, 80, 0); ctx.stroke();
+      });
+    }"""
+    drawn = "id => document.getElementById(id).ltDrawn"
+    page.evaluate(f"({sketch})('few', 10)")
+    page.evaluate(f"({sketch})('busy', 400)")
+    page.evaluate(f"({sketch})('off', 10, {{'data-sketch': 'off'}})")
+    # A drawing may be redrawn (a resize, the fonts arriving); what matters is how each was made.
+    until(lambda: page.evaluate(drawn, "busy")[-1:] == ["plain"])  # past the limit, drawn again plain
+    assert page.evaluate(drawn, "busy")[0] == "sketched"
+    assert set(page.evaluate(drawn, "few")) == {"sketched"}
+    assert set(page.evaluate(drawn, "off")) == {"plain"}
+    assert watched.problems == []
+
+
 def test_a_page_without_diagrams_maths_or_charts_loads_none_of_their_libraries(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}/")
     assert vendored(page) == []
     assert any(src.endswith("lantern/kit/lantern.js") for src in page.evaluate("[...document.scripts].map(s => s.src)"))
 
 
-def test_a_page_with_only_a_chart_loads_only_chart_js(site: Site, browser: Browser) -> None:
+def test_a_page_with_only_a_chart_loads_only_chart_js_and_rough_js(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
-    assert vendored(page) == ["chart.js/chart.umd.min.js"]
+    assert vendored(page) == ["chart.js/chart.umd.min.js", "roughjs/rough.js"]
 
 
 def test_pages_are_served_with_the_services_policy(site: Site, browser: Browser) -> None:
@@ -790,7 +1145,13 @@ def test_unavailable_threads_show_a_banner_and_turn_discuss_off(data: Path, brow
 
 
 def test_phone_width_puts_the_panel_over_the_bottom_of_the_page(site: Site, browser: Browser) -> None:
-    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 375, "height": 700}, has_touch=True)
+    page, _ = open_page(
+        browser,
+        f"{site.base}{NOTE_URL}",
+        viewport={"width": 375, "height": 700},
+        has_touch=True,
+        reduced_motion="reduce",
+    )  # where it rests, not where it rises from
     page.get_by_role("button", name="Threads (0)").click()
     box = page.get_by_role("complementary", name="Threads").bounding_box()
     assert box is not None
@@ -799,23 +1160,80 @@ def test_phone_width_puts_the_panel_over_the_bottom_of_the_page(site: Site, brow
     assert page.evaluate("document.documentElement.scrollWidth") <= 375
 
 
+@pytest.mark.parametrize("width", [375, 400, 768])
+def test_no_page_is_wider_than_a_phone_or_tablet_screen(site: Site, browser: Browser, width: int) -> None:
+    for url in ("/", "/lantern/gallery/", NOTE_URL):
+        page, _ = open_page(browser, f"{site.base}{url}", viewport={"width": width, "height": 800})
+        if url == "/lantern/gallery/":
+            draw_charts(page)
+        assert page.evaluate("document.documentElement.scrollWidth") <= width, url
+
+
+def test_the_rail_lists_the_projects_and_the_header_holds_search_and_the_toggle(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    rail = page.locator(".md-sidebar--primary")
+    assert rail.get_by_role("link", name="Orbit").is_visible()
+    assert rail.get_by_role("link", name="Tags").is_visible()
+    assert rail.locator("a.md-nav__link--active", has_text="Rate limits").is_visible()  # the project is open
+    icons = """() => [...document.querySelectorAll('.md-sidebar--primary [data-md-level="0"] > ul > li')].map(item => {
+      const link = item.querySelector(':scope > a, :scope > .md-nav__container > a');
+      const mask = getComputedStyle(link, '::before').maskImage;
+      const name = mask.includes('M15 21') ? 'home' : mask.includes('circle') ? 'tag'
+        : mask.includes('m6 14') ? 'open' : 'folder';
+      return [link.textContent.trim(), name];
+    })"""
+    assert page.evaluate(icons) == [["Home", "home"], ["Orbit", "open"], ["Tags", "tag"]]
+    page.goto(f"{site.base}/tags/")
+    assert page.evaluate(icons)[-1] == ["Tags", "tag"]  # on its own page too, where its link is "././"
+    page.goto(f"{site.base}{NOTE_URL}")
+    hovered = rail.get_by_role("link", name="Tags")
+    hovered.hover()
+    wash = "a => { const probe = a.appendChild(document.createElement('i')); probe.style.background = 'var(--lt-wash)';"
+    wash += " const color = getComputedStyle(probe).backgroundColor; probe.remove(); return color; }"
+    expect(hovered).to_have_css("background-color", hovered.evaluate(wash))  # the kit's hover, not the theme's
+    curves = """() => {
+      const item = document.querySelector('.md-sidebar--primary .md-nav__item--nested:has(> .md-nav__toggle)');
+      const chevron = getComputedStyle(item.querySelector('.md-nav__icon'), '::after').transitionTimingFunction;
+      return [chevron, getComputedStyle(item.querySelector(':scope > nav')).transitionTimingFunction];
+    }"""
+    chevron, folding = page.evaluate(curves)
+    assert folding.startswith(chevron)  # a project's list folds on the curve its chevron turns on
+    search = page.locator(".md-header .md-search__button").bounding_box()
+    toggle = page.locator(".md-header [data-md-component=palette]").bounding_box()
+    assert search is not None
+    assert toggle is not None
+    assert abs(search["x"] + search["width"] / 2 - 640) < 60  # in the middle of the bar
+    assert toggle["x"] > 1180  # at its right end
+    assert page.locator(".md-header__title").count() == 0  # the logo stands for the site's name
+    button = page.locator(".md-header [data-md-component=palette] .md-header__button:visible").first
+    button.hover()
+    expect(button).to_have_css("opacity", "1")  # it brightens like search, not the theme's fade
+    paces = "b => [b, document.querySelector('.md-search__button')].map(e => getComputedStyle(e).transitionDuration)"
+    assert len(set(button.evaluate(paces)[0].split(", ") + button.evaluate(paces)[1].split(", "))) == 1
+    loaded = "font => document.fonts.load(`16px ${font}`).then(faces => faces.length)"
+    for font in ('"Schibsted Grotesk"', '"Geist Mono"', '"Shantell Sans"'):
+        assert page.evaluate(loaded, font) == 1, font  # the kit's own copy, from the site
+
+
 # ── accessibility ────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("scheme", ["default", "slate"])
-def test_the_gallery_and_the_panel_pass_axe(site: Site, browser: Browser, scheme: str) -> None:
+def test_the_page_its_header_sidebars_and_panel_pass_axe(site: Site, browser: Browser, scheme: str) -> None:
     stored(site, REPEATED, prefix="When the limit is reached it waits; then")
-    for url in (f"{site.base}/lantern/gallery/", f"{site.base}{NOTE_URL}"):
-        page, _ = open_page(browser, url)
+    for url in (f"{site.base}/lantern/gallery/", f"{site.base}{NOTE_URL}", f"{site.base}/", f"{site.base}/tags/"):
+        page, _ = open_page(browser, url, reduced_motion="reduce")  # colours, not ones fading in
         page.evaluate(f"document.body.setAttribute('data-md-color-scheme', '{scheme}')")
         if url.endswith(NOTE_URL):
             page.locator("mark.lt-mark").click()
             page.get_by_label("Reply").wait_for()
-        else:
+        elif url.endswith("/gallery/"):
             page.wait_for_selector("div.mermaid")
-        kit = {"include": [[".md-content"], [".lt-panel"], [".lt-toolbar"]]}  # the theme's own parts aren't the kit's
-        violations = Axe().run(page, context=kit, options={"runOnly": ["wcag2a", "wcag2aa"]}).response["violations"]
-        assert [
-            (violation["id"], [(node["target"], node["failureSummary"]) for node in violation["nodes"]])
+        parts = {"include": [[".md-header"], [".md-sidebar"], [".md-content"], [".lt-panel"], [".lt-toolbar"]]}
+        violations = Axe().run(page, context=parts, options={"runOnly": ["wcag2a", "wcag2aa"]}).response["violations"]
+        found = [
+            f"{violation['id']} {node['target']}: {node['failureSummary']}"
             for violation in violations
-        ] == []
+            for node in violation["nodes"]
+        ]
+        assert found == [], "\n".join(found)
