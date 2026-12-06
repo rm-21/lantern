@@ -10,7 +10,9 @@ short; sharpen a rule rather than adding a second one.
   each branch of it (the empty, one and many cases, with and without each optional part, and each
   `except` and `finally` clause), each clause of a compound condition on its own, each state of a flag, each entry
   point that shares a rule, and every rule written as a table: test every entry, and the near names it
-  must let through. A test that something did not happen sends an input that would otherwise have made
+  must let through. A feature with a main path and a fallback is tested along both: stub what the test
+  browser or machine lacks (a platform API, the clock, a time zone) rather than testing only the path
+  it happens to take; a table of ranges is tested at each boundary. A test that something did not happen sends an input that would otherwise have made
   it happen. Prove each new test by breaking the code it covers (delete the branch, empty the table) and
   watching it fail; a test that also passes by another path proves nothing.
 - In regexes, `$` accepts a trailing newline, so validate with `fullmatch`; `\b` treats `-` as a

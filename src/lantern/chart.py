@@ -82,6 +82,21 @@ class Chart:
     x: tuple[XValue, ...]
     series: tuple[Series, ...]
 
+    def table(self) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...]]:
+        """The chart's data as a table's text: the header (the x axis, then each series), and a row per x value.
+
+        A gap in a series is an empty cell; whole numbers are written without a decimal point.
+        """
+        head = (self.x_label or "x", *(series.name for series in self.series))
+        rows = tuple(
+            (
+                _value_text(x),
+                *("" if (value := series.values[index]) is None else _value_text(value) for series in self.series),
+            )
+            for index, x in enumerate(self.x)
+        )
+        return head, rows
+
     @property
     def name(self) -> str:
         """What a screen reader announces: the title, or else what the axes measure."""
@@ -296,3 +311,10 @@ def _number(value: object) -> float | None:
     except OverflowError:  # an integer too big for a float
         return None
     return result if math.isfinite(result) else None
+
+
+def _value_text(value: str | float) -> str:
+    """A value as a table shows it: whole numbers without a decimal point."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)

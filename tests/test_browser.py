@@ -7,23 +7,38 @@ fake forge. Playwright drives Chromium; axe checks accessibility.
 import itertools
 import json
 import re
+import shutil
+import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 
 import pytest
 from axe_playwright_python.sync_playwright import Axe
 from helpers import GALLERY, NOTE_ID, Clock, FakeForge, clone_at, free_port, note, project_file, serve_app, write
-from playwright.sync_api import Browser, ConsoleMessage, Page, Playwright, Request, Route, expect, sync_playwright
+from playwright.sync_api import (
+    Browser,
+    ConsoleMessage,
+    Locator,
+    Page,
+    Playwright,
+    Request,
+    Route,
+    expect,
+    sync_playwright,
+)
 
 from lantern.check import check, errors, folder_tree, load_manifest
 from lantern.forge.base import READER, Closure, Message, Thread, ThreadMeta
 from lantern.service import build_loop, threads
 from lantern.service.headers import CONTENT_SECURITY_POLICY
 from lantern.site.model import build_model, write_note_index
-from lantern.site.zensical import render
+from lantern.site.zensical import SITE_DIR, _list_for_offline, render
 
 NOTE_KEY = f"orbit/{NOTE_ID}"
 NOTE_URL = "/orbit/limits/"
@@ -132,7 +147,12 @@ def no_page_asks_another_site() -> Iterator[None]:
 
 
 def watched_page(browser: Browser, origin: str, **context: object) -> tuple[Page, Watched]:
-    """A new page, in a context of its own, whose requests outside ``origin`` and errors are watched."""
+    """A new page, in a context of its own, whose requests outside ``origin`` and errors are watched.
+
+    The offline copy's service worker is blocked unless ``service_workers="allow"`` is passed: requests it
+    answers bypass ``page.route``, which many tests use, and saving the site would slow every test.
+    """
+    context.setdefault("service_workers", "block")
     page = browser.new_context(**context).new_page()  # ty: ignore[invalid-argument-type] - Playwright's own options
     watched = Watched([], [])
     _OPENED.append(watched)
@@ -1353,6 +1373,446 @@ def test_the_rail_lists_the_projects_and_the_header_holds_search_and_the_toggle(
     loaded = "font => document.fonts.load(`16px ${font}`).then(faces => faces.length)"
     for font in ('"Schibsted Grotesk"', '"Geist Mono"', '"Shantell Sans"'):
         assert page.evaluate(loaded, font) == 1, font  # the kit's own copy, from the site
+
+
+SHARE_SHEET = """
+navigator.canShare = () => TAKES_FILES;
+navigator.share = async ({files}) => {
+  if ("FAILS") throw new DOMException("the sheet failed", "FAILS");
+  document.body.dataset.sharedText = await files[0].text();
+  document.body.dataset.shared = files[0].name;
+};
+"""
+"""A share sheet, in place of the device's: it takes files when TAKES_FILES is true, and fails with the
+DOMException named FAILS, unless FAILS is empty."""
+
+
+def share_link(site: Site, browser: Browser, *, takes_files: bool, fails: str = "") -> tuple[Page, Locator, Watched]:
+    """A note's page with a share sheet in place of the device's, and its Share link, its file fetched."""
+    page, watched = watched_page(browser, site.base, accept_downloads=True, reduced_motion="reduce")
+    page.add_init_script(SHARE_SHEET.replace("TAKES_FILES", str(takes_files).lower()).replace("FAILS", fails))
+    page.goto(f"{site.base}{NOTE_URL}")
+    link = page.get_by_role("link", name="Share")
+    with page.expect_response(lambda response: response.url.endswith("/note.md")):
+        link.hover()  # the file is fetched as the reader reaches for the link
+    return page, link, watched
+
+
+def test_share_gives_the_note_as_a_markdown_file(site: Site, browser: Browser) -> None:
+    page, watched = open_page(browser, f"{site.base}{NOTE_URL}", accept_downloads=True, reduced_motion="reduce")
+    with page.expect_download() as download:
+        page.get_by_role("link", name="Share").click()
+    assert download.value.suggested_filename == "limits.md"
+    text = Path(download.value.path()).read_text(encoding="utf-8")
+    assert text.startswith("# Rate limits\n\nWhat it is.\n\n## Why limits exist\n")
+    assert "**Calls per hour**\n\n| x | calls |\n" in text
+    assert "*Interactive: A demo island (open the note on its site to use it).*" in text
+    assert watched.problems == []
+
+
+def test_share_hands_the_file_to_a_share_sheet_that_takes_files(site: Site, browser: Browser) -> None:
+    page, link, watched = share_link(site, browser, takes_files=True)
+    downloads: list[str] = []
+    page.on("download", lambda download: downloads.append(download.suggested_filename))
+    link.click()
+    expect(page.locator("body")).to_have_attribute("data-shared", "limits.md")
+    assert page.evaluate("document.body.dataset.sharedText").startswith("# Rate limits\n")
+    assert downloads == []
+    assert watched.problems == []
+
+
+@pytest.mark.parametrize(
+    ("takes_files", "fails"),
+    [(False, ""), (True, "NotAllowedError")],
+    ids=["refuses files", "fails"],
+)
+def test_share_downloads_the_file_where_the_share_sheet_wont_take_it(
+    site: Site, browser: Browser, takes_files: bool, fails: str
+) -> None:
+    page, link, watched = share_link(site, browser, takes_files=takes_files, fails=fails)
+    with page.expect_download() as download:
+        link.click()
+    assert download.value.suggested_filename == "limits.md"
+    assert page.locator("body").get_attribute("data-shared") is None
+    assert watched.problems == []
+
+
+def fetch_fails(route: Route) -> None:
+    """Answer a script's fetch with a server error, and let anything else through."""
+    if route.request.resource_type == "fetch":
+        route.fulfill(status=500)
+    else:
+        route.continue_()
+
+
+def test_share_downloads_the_file_when_it_couldnt_be_fetched_first(site: Site, browser: Browser) -> None:
+    page, watched = watched_page(browser, site.base, accept_downloads=True, reduced_motion="reduce")
+    page.add_init_script(SHARE_SHEET.replace("TAKES_FILES", "true").replace("FAILS", ""))
+    page.goto(f"{site.base}{NOTE_URL}")
+    page.route("**/note.md", fetch_fails)
+    link = page.get_by_role("link", name="Share")
+    with page.expect_response(lambda response: response.url.endswith("/note.md")):
+        link.hover()
+    with page.expect_download() as download:
+        link.click()
+    assert download.value.suggested_filename == "limits.md"
+    assert [problem for problem in watched.problems if "status of 500" not in problem] == []
+
+
+def test_a_second_click_while_the_sheet_is_open_does_nothing_more(site: Site, browser: Browser) -> None:
+    page, link, watched = share_link(site, browser, takes_files=True)
+    page.evaluate(
+        """() => {  // a sheet that stays open, and refuses a second share meanwhile, as a device's does
+          let open = false;
+          navigator.share = () => {
+            if (open) return Promise.reject(new DOMException("a share is open", "InvalidStateError"));
+            open = true;
+            document.body.dataset.shared = "open";
+            return new Promise(() => {});
+          };
+        }"""
+    )
+    downloads: list[str] = []
+    page.on("download", lambda download: downloads.append(download.suggested_filename))
+    link.click()
+    expect(page.locator("body")).to_have_attribute("data-shared", "open")
+    link.click()
+    page.evaluate("new Promise(resolve => setTimeout(resolve, 200))")
+    assert downloads == []
+    assert watched.problems == []
+
+
+def test_closing_the_share_sheet_does_nothing_more(site: Site, browser: Browser) -> None:
+    page, link, watched = share_link(site, browser, takes_files=True, fails="AbortError")
+    downloads: list[str] = []
+    page.on("download", lambda download: downloads.append(download.suggested_filename))
+    link.click()
+    link.focus()  # a round trip to the page, after the sheet's answer
+    page.evaluate("new Promise(resolve => setTimeout(resolve, 200))")
+    assert downloads == []
+    assert watched.problems == []
+
+
+# ── the home page ────────────────────────────────────────────────────────────
+
+PROJECTS = [f"Project {letter}" for letter in "ABCDEFGHIJKL"]
+"""Twelve projects: A has 1 page, B 2, C 3, D 4, and E starts again at 1; L was updated most recently, A longest ago."""
+HOME_NOW = datetime(2026, 3, 9, 17, tzinfo=UTC)
+"""The home page tests' time: 1 pm in New York, the day after its clocks went forward an hour."""
+HOME_ZONE = "America/New_York"
+AGES = {"Project L": [0, 1, 6, 7], "Project K": [30, 31, 40], "Project J": [41, 42], "Project I": [43]}
+"""How many days before HOME_NOW the ten newest pages were updated, each project's in page order."""
+
+
+@pytest.fixture(scope="module")
+def many(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A data folder whose site has more projects than the home page shows at once."""
+    top = tmp_path_factory.mktemp("many")
+    files: dict[str, str | bytes] = {}
+    updated: dict[PurePosixPath, datetime] = {}
+    for number, title in enumerate(PROJECTS):
+        name = f"project-{title[-1].lower()}"
+        summary = "Gears and pulleys." if title == "Project C" else f"{title} notes."
+        files[f"{name}/.lantern.json"] = json.dumps(
+            {"project_id": f"P0000000{number:02d}", "title": title, "summary": summary}
+        )
+        for page in range(number % 4 + 1):
+            path = f"{name}/page-{page}.md"
+            files[path] = note(note_id=f"01JF3K8V{number:02d}", title=f"{title} page {page}").replace(
+                f"id: 01JF3K8V{number:02d}", f"id: 01JF3K{page}V{number:02d}"
+            )
+            age = AGES[title][page] if title in AGES else 100 - 3 * number
+            updated[PurePosixPath(path)] = HOME_NOW - timedelta(days=age, seconds=page)
+    space = write(top / "space", files)
+    tree = folder_tree(space)
+    assert errors(check(tree, tree.paths(), load_manifest())) == []
+    model = build_model(space, updated)
+    folder = top / "data" / build_loop.BUILDS_DIR / "b1"
+    render(model, folder / build_loop.RENDER_DIR, island_class=load_manifest().island_class)
+    write_note_index(model, folder / build_loop.NOTE_INDEX)
+    (folder / build_loop.BUILD_FILE).write_text(json.dumps({"commit": "c" * 40, "built_at": UPDATED.isoformat()}))
+    (top / "data" / build_loop.CURRENT).symlink_to(Path(build_loop.BUILDS_DIR, "b1"), target_is_directory=True)
+    return top / "data"
+
+
+def project_names(page: Page) -> list[str]:
+    """The projects the home page shows, in order."""
+    return page.locator(".lt-projects > li:not([hidden]) > a").all_inner_texts()
+
+
+def test_a_long_projects_list_shows_the_latest_first_and_the_rest_on_asking(many: Path, browser: Browser) -> None:
+    for site in serving(many, with_threads=False):
+        page, watched = open_page(browser, f"{site.base}/", reduced_motion="reduce")
+        assert project_names(page) == PROJECTS[::-1][:8]  # recently updated first
+        page.get_by_role("button", name="Show all 12 projects").click()
+        assert project_names(page) == PROJECTS[::-1]
+        page.get_by_role("button", name="Show fewer").click()
+        assert len(project_names(page)) == 8
+        page.get_by_label("Sort projects").select_option("Name")
+        assert project_names(page) == PROJECTS[:8]
+        page.get_by_label("Sort projects").select_option("Most pages")
+        assert project_names(page)[:3] == ["Project D", "Project H", "Project L"]  # 4 pages each, then by name
+        page.reload()
+        assert page.get_by_label("Sort projects").input_value() == "pages"  # remembered on the device
+        assert watched.problems == []
+        for scheme in ("default", "slate"):
+            page.evaluate(f"document.body.setAttribute('data-md-color-scheme', '{scheme}')")
+            violations = Axe().run(page, context={"include": [[".md-content"]]}).response["violations"]
+            assert [violation["id"] for violation in violations] == []
+
+
+def test_the_filter_finds_projects_by_name_or_description_and_says_how_many(many: Path, browser: Browser) -> None:
+    for site in serving(many, with_threads=False):
+        page, _ = open_page(browser, f"{site.base}/")
+        filter_box = page.get_by_label("Filter projects")
+        filter_box.fill("pulleys")
+        assert project_names(page) == ["Project C"]
+        page.get_by_role("status").filter(has_text="1 of 12 projects match.").wait_for()
+        assert page.get_by_role("button", name="Show all 12 projects").is_hidden()
+        filter_box.fill("project")
+        assert len(project_names(page)) == 12  # every match, not the first eight
+        filter_box.fill("page")  # every row's page count says it, but no name or description
+        page.get_by_text("No project matches “page”.").wait_for()
+        filter_box.fill("nothing like it")
+        page.get_by_text("No project matches “nothing like it”.").wait_for()
+        filter_box.press("Escape")
+        assert len(project_names(page)) == 8
+
+
+def test_each_section_folds_under_its_heading_and_stays_folded(many: Path, browser: Browser) -> None:
+    for site in serving(many, with_threads=False):
+        page, _ = open_page(browser, f"{site.base}/")
+        fold = page.get_by_role("button", name="Projects", exact=True)
+        assert fold.get_attribute("aria-expanded") == "true"
+        fold.click()
+        assert fold.get_attribute("aria-expanded") == "false"
+        assert page.locator(".lt-projects").is_hidden()
+        assert page.get_by_role("link", name="Project L page 0").is_visible()  # the other section stays open
+        page.reload()
+        assert page.locator(".lt-projects").is_hidden()
+        page.get_by_role("button", name="Projects", exact=True).click()
+        assert page.locator(".lt-projects").is_visible()
+
+
+def test_recent_pages_are_grouped_by_calendar_day_in_the_readers_zone(many: Path, browser: Browser) -> None:
+    for site in serving(many, with_threads=False):
+        page, _ = watched_page(browser, site.base, timezone_id=HOME_ZONE)
+        page.clock.set_fixed_time(HOME_NOW)
+        page.goto(f"{site.base}/")
+        page.locator("h3.lt-group").first.wait_for()
+        groups = page.evaluate(
+            """() => [...document.querySelectorAll("h3.lt-group")].map(heading =>
+                [heading.textContent, heading.nextElementSibling.querySelectorAll(":scope > li").length])"""
+        )
+        # days before: 0 | 1, though 23 hours from midnight to midnight | 6 | 7 and 30 | 31 and over
+        assert groups == [["Today", 1], ["Yesterday", 1], ["This week", 1], ["This month", 2], ["Earlier", 5]]
+
+
+@pytest.mark.parametrize("sort", ["bogus", "constructor"])  # "constructor": every object has one
+def test_choices_stored_on_the_device_that_make_no_sense_are_ignored(many: Path, browser: Browser, sort: str) -> None:
+    for site in serving(many, with_threads=False):
+        page, watched = watched_page(browser, site.base)
+        page.add_init_script(f"localStorage.setItem('lantern.home', JSON.stringify({{sort: '{sort}', folded: 'x'}}))")
+        page.goto(f"{site.base}/")
+        assert page.get_by_label("Sort projects").input_value() == "updated"
+        assert page.get_by_role("button", name="Projects", exact=True).get_attribute("aria-expanded") == "true"
+        assert project_names(page) == PROJECTS[::-1][:8]
+        assert watched.problems == []
+
+
+@pytest.mark.parametrize("width", [375, 768])
+def test_a_long_projects_list_fits_a_phone_or_tablet_and_its_filter_doesnt_zoom_a_phone(
+    many: Path, browser: Browser, width: int
+) -> None:
+    for site in serving(many, with_threads=False):
+        page, _ = open_page(browser, f"{site.base}/", viewport={"width": width, "height": 800})
+        page.get_by_label("Filter projects").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        sizes = "el => getComputedStyle(el).fontSize"
+        for control in (page.get_by_label("Filter projects"), page.get_by_label("Sort projects")):
+            if width < 768:  # a phone zooms into smaller text as it takes focus
+                assert float(control.evaluate(sizes).removesuffix("px")) >= 16
+
+
+def test_a_short_projects_list_has_no_filter(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}/")
+    page.get_by_role("button", name="Projects", exact=True).wait_for()
+    assert page.get_by_label("Filter projects").count() == 0
+
+
+# ── offline ──────────────────────────────────────────────────────────────────
+
+SAVED = """async () => {
+  for (const name of await caches.keys()) {
+    const list = await (await caches.open(name)).match("/offline.json");
+    if (list) return {name, ...(await list.json())};
+  }
+  return null;
+}"""
+"""The copy saved on the device, its cache's name and its list; null before one is complete."""
+
+
+def saved_copy(page: Page) -> dict[str, object]:
+    """Wait for the copy of the site to be saved, then give its cache's name and list."""
+    until(lambda: page.evaluate(SAVED), seconds=30)
+    return page.evaluate(SAVED)
+
+
+def test_the_offline_list_writes_each_url_as_the_browser_does(tmp_path: Path, browser: Browser) -> None:
+    names = ["a b.png", "x#1?.png", "é.png", "(a)&b!.png", "c'd,e;f=g@h~i[j]^k|l.png", '<"`{}>.png', "50%.png"]
+    write(tmp_path, dict.fromkeys(names, "x"))
+    _list_for_offline(tmp_path)
+    listed = sorted(json.loads((tmp_path / "offline.json").read_text(encoding="utf-8"))["files"])
+    page = browser.new_page()
+    # each name as a link to it is written: the characters a URL can't hold as they are, encoded
+    written = [name.replace("%", "%25").replace("#", "%23").replace("?", "%3F") for name in names]
+    browsers = page.evaluate("names => names.map(name => new URL(name, 'http://x/').pathname.slice(1))", written)
+    page.close()
+    assert listed == sorted(browsers)
+
+
+def test_a_site_read_once_is_read_offline_with_a_note_saying_so(site: Site, browser: Browser) -> None:
+    page, watched = open_page(browser, f"{site.base}/", service_workers="allow")
+    saved_copy(page)
+    page.context.set_offline(True)
+    page.goto(f"{site.base}{GALLERY_URL}")  # never opened before
+    banner = page.get_by_role("status").filter(has_text="Offline: this is the copy saved on this device on")
+    banner.wait_for()
+    page.wait_for_selector("div.mermaid")  # drawn by Mermaid itself, from the copy
+    page.wait_for_selector(".katex")
+    page.goto(f"{site.base}{NOTE_URL}".rstrip("/"))  # without its slash, as a typed address may be
+    assert page.url == f"{site.base}{NOTE_URL}"
+    page.get_by_role("heading", name="Why limits exist").wait_for()
+    page.goto(f"{site.base}/orbit/nowhere/")
+    page.get_by_text("This page isn't in the copy saved on this device.").wait_for()
+    page.get_by_role("link", name="Open the saved home page").click()
+    page.get_by_role("link", name="Rate limits").first.wait_for()
+    for scheme in ("default", "slate"):
+        page.evaluate(f"document.body.setAttribute('data-md-color-scheme', '{scheme}')")
+        violations = Axe().run(page, context={"include": [[".lt-offline"]]}).response["violations"]
+        assert violations == [], scheme
+    page.context.set_offline(False)
+    page.goto(f"{site.base}{NOTE_URL}")
+    page.get_by_role("button", name="Threads (0)").wait_for()
+    assert page.locator(".lt-offline").count() == 0
+    assert [problem for problem in watched.problems if "ERR_INTERNET_DISCONNECTED" not in problem] == [
+        "Failed to load resource: the server responded with a status of 503 ()"  # the page that isn't saved
+    ]
+
+
+def test_a_site_with_no_saved_copy_says_how_to_save_one_offline(data: Path, browser: Browser, tmp_path: Path) -> None:
+    root = shutil.copytree(data / build_loop.CURRENT / build_loop.RENDER_DIR / SITE_DIR, tmp_path / "site")
+    (root / "offline.json").unlink()  # nothing to save: the worker is there, the copy never made
+    with plain_site(root) as (base, _):
+        page, _ = open_page(browser, f"{base}/", service_workers="allow")
+        page.evaluate("navigator.serviceWorker.ready")
+        page.context.set_offline(True)
+        page.goto(f"{base}/tags/")
+        page.get_by_text("No copy of the site is saved on this device yet").wait_for()
+
+
+class _HangingSite(ThreadingHTTPServer):
+    """A plain server of a built site that, once told to, stops answering: the site out of reach."""
+
+    daemon_threads = True
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(("127.0.0.1", 0), partial(_HangingHandler, directory=str(root)))
+        self.hang = threading.Event()
+        self.release = threading.Event()
+        self.missing: set[str] = set()  # paths it answers 404 for
+
+
+class _HangingHandler(SimpleHTTPRequestHandler):
+    def do_GET(self) -> None:
+        assert isinstance(self.server, _HangingSite)
+        if self.server.hang.is_set():
+            self.server.release.wait()
+            return
+        if self.path in self.server.missing:
+            self.send_error(404)
+            return
+        super().do_GET()
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-cache")  # as the service sends: else the browser keeps pages for a while
+        super().end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@contextmanager
+def plain_site(root: Path) -> Generator[tuple[str, _HangingSite]]:
+    """Serve a built site with a plain server on 127.0.0.1; yields its address and the server."""
+    server = _HangingSite(root)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", server
+    finally:
+        server.release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_site_that_stops_answering_is_read_from_the_copy_after_a_short_wait(data: Path, browser: Browser) -> None:
+    with plain_site((data / build_loop.CURRENT / build_loop.RENDER_DIR / SITE_DIR).resolve()) as (base, server):
+        page, _ = open_page(browser, f"{base}/", service_workers="allow")
+        saved_copy(page)
+        server.hang.set()  # a phone on the tailnet without a connection: requests go out and nothing comes back
+        started = time.monotonic()
+        page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
+        page.get_by_role("status").filter(has_text="Offline:").wait_for()
+        page.wait_for_selector("div.mermaid")
+        assert 3.5 < time.monotonic() - started < 10  # one wait for the page; its files come straight from the copy
+
+
+def test_a_new_build_replaces_the_copy_fetching_only_what_changed(data: Path, browser: Browser, tmp_path: Path) -> None:
+    copy = tmp_path / "data"
+    shutil.copytree(data, copy, symlinks=True)
+    for site in serving(copy, with_threads=True):
+        rebuild_and_save_again(site, browser, (copy / build_loop.CURRENT / build_loop.RENDER_DIR / SITE_DIR).resolve())
+
+
+def rebuild_and_save_again(site: Site, browser: Browser, root: Path) -> None:
+    page, _ = open_page(browser, f"{site.base}/", service_workers="allow")
+    first = saved_copy(page)
+    page_file = root / NOTE_URL.strip("/") / "index.html"
+    page_file.write_text(page_file.read_text(encoding="utf-8").replace("Why limits exist", "Why limits exist, rebuilt"))
+    _list_for_offline(root)
+    fetched: list[str] = []
+    page.context.on("request", lambda request: fetched.append(request.url) if request.service_worker else None)
+    page.evaluate("navigator.serviceWorker.controller.postMessage('save')")  # as the next visit would
+    until(lambda: page.evaluate(SAVED)["version"] != first["version"], seconds=30)
+    assert sorted(url.removeprefix(site.base) for url in fetched) == ["/offline.json", NOTE_URL]
+    assert len(page.evaluate("caches.keys()")) == 1  # the old copy is gone
+    page.context.set_offline(True)
+    page.goto(f"{site.base}{NOTE_URL}")
+    page.get_by_role("heading", name="Why limits exist, rebuilt").wait_for()
+
+
+def test_a_save_that_fails_keeps_the_last_copy_and_a_same_version_saves_nothing(
+    data: Path, browser: Browser, tmp_path: Path
+) -> None:
+    root = shutil.copytree(data / build_loop.CURRENT / build_loop.RENDER_DIR / SITE_DIR, tmp_path / "site")
+    with plain_site(root) as (base, server):
+        page, _ = open_page(browser, f"{base}/", service_workers="allow")
+        first = saved_copy(page)
+        with page.context.expect_event("requestfinished", lambda request: request.url.endswith("/offline.json")):
+            page.evaluate("navigator.serviceWorker.controller.postMessage('save')")  # nothing new to save
+        page.evaluate("new Promise(resolve => setTimeout(resolve, 500))")
+        assert page.evaluate(SAVED) == first  # the same copy, not saved again
+        page_file = root / NOTE_URL.strip("/") / "index.html"
+        page_file.write_text("changed", encoding="utf-8")
+        _list_for_offline(root)
+        server.missing.add(NOTE_URL)  # listed, but not found when the worker asks for it
+        with page.context.expect_event("requestfinished", lambda request: request.url.endswith(NOTE_URL)):
+            page.evaluate("navigator.serviceWorker.controller.postMessage('save')")
+        page.evaluate("new Promise(resolve => setTimeout(resolve, 500))")
+        assert page.evaluate(SAVED) == first
+        page.context.set_offline(True)
+        page.goto(f"{base}{NOTE_URL}")
+        page.get_by_role("heading", name="Why limits exist").wait_for()  # read from the last complete copy
 
 
 # ── accessibility ────────────────────────────────────────────────────────────
