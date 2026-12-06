@@ -10,7 +10,7 @@ from enum import IntEnum
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, Protocol, TextIO
 
-from lantern import VERSION, auth, config, git_repo, publish, scaffold, scratch, settings, space
+from lantern import VERSION, auth, config, git_repo, guide, publish, scaffold, scratch, settings, space
 from lantern.check import Finding, check, error_count, load_manifest, overlay_tree
 from lantern.service import app
 
@@ -86,6 +86,8 @@ def _parser() -> argparse.ArgumentParser:
         "paths", nargs="*", type=Path, help="files and folders to take the notes from (default: every note found)"
     )
     init_parser.add_argument("--write", action="store_true", help="write them (default: only show them)")
+    guide_parser = commands.add_parser("guide", help="print the format guide: what a note can hold, how to publish")
+    guide_parser.add_argument("section", nargs="?", help="print only this section (the guide lists them at its end)")
     new_parser = commands.add_parser("new", help="create a note from the template")
     new_parser.add_argument("title", help="the note's title")
     new_parser.add_argument("--dir", help="the folder under root to put it in")
@@ -146,6 +148,9 @@ def main(
                 return _check(args.files, as_json=args.json, cwd=cwd, out=out)
             case "init":
                 return _init(cwd, args.paths, write=args.write, out=out)
+            case "guide":
+                print(guide.text(load_manifest(), args.section), end="", file=out)
+                return Exit.OK
             case "new":
                 return _new(cwd, args.title, folder=args.dir, file=args.file, out=out)
             case "publish":
@@ -173,6 +178,7 @@ def main(
         git_repo.GitError,
         settings.SettingsError,
         app.ServiceError,
+        guide.UnknownSectionError,
         _CommandError,
     ) as problem:
         print(f"lantern: {problem}", file=err)

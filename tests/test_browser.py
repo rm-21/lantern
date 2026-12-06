@@ -311,6 +311,32 @@ def test_charts_and_drawings_follow_a_switch_between_light_and_dark(site: Site, 
     assert watched.problems == []
 
 
+def test_checklists_tick_in_the_kits_colours_and_each_box_is_named(site: Site, browser: Browser) -> None:
+    page, watched = open_page(browser, f"{site.base}{GALLERY_URL}")
+    colours = """() => {
+      const token = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      const rgb = name => { probe.style.color = token(name); return getComputedStyle(probe).color; };
+      const ticks = [...document.querySelectorAll('.task-list-indicator')]
+        .map(tick => getComputedStyle(tick, '::before').backgroundColor);
+      const tokens = [rgb('--lt-accent'), rgb('--lt-faint'), rgb('--lt-faint')];
+      probe.remove();
+      return [ticks, tokens];
+    }"""
+    seen = []
+    for scheme in ("default", "slate"):
+        page.evaluate(f"document.body.setAttribute('data-md-color-scheme', '{scheme}')")
+        ticks, tokens = page.evaluate(colours)
+        assert ticks == tokens  # the done item, then the one still to do and the step inside it
+        seen.append(ticks)
+    assert seen[0] != seen[1]
+    boxes = page.locator(".task-list-item input[type=checkbox]")
+    names = [boxes.nth(n).get_attribute("aria-label") for n in range(boxes.count())]
+    assert names == ["A checklist item done", "and one still to do", "with a step inside it"]
+    assert watched.problems == []
+
+
 def test_a_foldable_callout_wears_the_kits_chevron_not_the_themes_icon(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     callout = """() => {

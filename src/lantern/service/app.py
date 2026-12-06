@@ -1,13 +1,17 @@
 """The web service: the built site, the threads API and ``/api/status``, with the build loop beside it (DESIGN.md §8).
 
 It uses the standard library's threaded HTTP server: one reader, on the tailnet, behind Caddy.
-Every response carries the security headers of :mod:`lantern.service.headers`. While the newest
+Every response carries the security headers of :mod:`lantern.service.headers`, and ``Cache-Control:
+no-cache``: a browser asks again before it reuses anything, so a phone shows a new build as soon as a
+desktop does. A file goes with an ``ETag`` of its bytes, so asking again costs a ``304`` when nothing
+changed. While the newest
 commit fails to build, every page shows a banner saying the site is behind, and why.
 
 The threads API takes JSON, and writes only from the site's own pages: each needs ``X-Lantern: 1``
 and the site's ``Origin``. Message text goes out as cleaned HTML (:mod:`lantern.service.render_md`).
 """
 
+import hashlib
 import html
 import importlib.util
 import json
@@ -47,6 +51,8 @@ REQUEST_BYTES = 16 * 1024
 READ_SECONDS = 10.0
 """How long a read from a client may wait: one that stops sending, or stays idle, is let go."""
 JSON = "application/json"
+CACHE_CONTROL = "no-cache"
+"""Sent on every response: keep a copy, but ask whether it is still current before using it."""
 INDEX_FILE = "index.html"
 NOT_FOUND_FILE = "404.html"
 
@@ -179,6 +185,7 @@ class _Handler(BaseHTTPRequestHandler):
     def end_headers(self) -> None:
         for name, value in SECURITY_HEADERS.items():
             self.send_header(name, value)
+        self.send_header("Cache-Control", CACHE_CONTROL)
         super().end_headers()
 
     def log_message(self, format: str, *args: object) -> None:
@@ -225,7 +232,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.NOT_FOUND, kind, _with_banner(body, kind, status), send_body=send_body)
             return
         kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        self._send(HTTPStatus.OK, kind, _with_banner(target.read_bytes(), kind, status), send_body=send_body)
+        body = _with_banner(target.read_bytes(), kind, status)
+        etag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
+        if _matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        self._send(HTTPStatus.OK, kind, body, send_body=send_body, etag=etag)
 
     def _answer(self, call: Callable[[threads.Threads], dict[str, object]], *, send_body: bool) -> None:
         """Answer an API request with what ``call`` returns, or with the error that stopped it."""
@@ -301,6 +315,7 @@ class _Handler(BaseHTTPRequestHandler):
         send_body: bool,
         location: str | None = None,
         retry_after: int | None = None,
+        etag: str | None = None,
     ) -> None:
         self.send_response(code)
         self.send_header("Content-Type", f"{kind}; charset=utf-8" if _TEXT_TYPES.fullmatch(kind) else kind)
@@ -309,11 +324,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Location", location)
         if retry_after is not None:
             self.send_header("Retry-After", str(retry_after))
+        if etag is not None:
+            self.send_header("ETag", etag)
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
         if send_body:
             self.wfile.write(body)
+
+
+def _matches(if_none_match: str | None, etag: str) -> bool:
+    """Whether a request's ``If-None-Match`` names the file's tag, or any (``*``); weak tags compare by value."""
+    tags = {tag.strip().removeprefix("W/") for tag in (if_none_match or "").split(",")}
+    return etag in tags or "*" in tags
 
 
 def _note_threads(api: threads.Threads, query: str) -> dict[str, object]:

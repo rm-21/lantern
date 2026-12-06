@@ -251,7 +251,7 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 | `lantern feedback [--all] [--json]` | Open threads for this project (`--all`: every project) (§3.5) |
 | `lantern reply <n> "<text>" \| --file F` | Answer in thread #n |
 | `lantern resolve <n> [--note "…"]` | Close thread #n (§3.5) |
-| `lantern guide [section]` | Print the format guide, and its URL on the site |
+| `lantern guide [section]` | Print the format guide, or one section of it (§6) |
 | `lantern auth` | Store or replace this machine's token (hidden prompt) |
 | `lantern setup [--repo URL] [--site URL]` | Show or set where this machine finds the notes repo and the site |
 | `lantern serve [--data D] [--host H] [--port P]` | Run the service: build and serve the site (§8); in the container |
@@ -271,8 +271,12 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 
 ## 6. Notes and the checker
 
-The full guide ships with the tool (`lantern guide`) and is on the site at `/lantern/guide/`. It uses only
-renderer-neutral syntax.
+The full guide ships with the tool: `lantern guide` prints it, short enough for an agent to read before
+writing, and `lantern guide <section>` one part (workflow, project, front matter, files, writing, Markdown,
+charts, islands, secrets). Its examples pass the checker (a test checks them), and its lists are filled
+in from their one homes: classes, tags, refused script names and chart types from `kit/manifest.json`,
+file types from `space`. It uses only renderer-neutral syntax. Its copy on the site, at `/lantern/guide/`,
+is not built yet.
 
 **Front matter:**
 ```yaml
@@ -305,7 +309,8 @@ another's threads.
 works → example → pitfalls → related. Split pages past about 1,500 words.
 
 **Allowed:** standard Markdown; code blocks with a language; tables; callouts as `> [!note]`, `> [!tip]`,
-`> [!warning]` (GitHub-style; they also render on GitHub and in Obsidian); foldable sections as
+`> [!warning]` (GitHub-style; they also render on GitHub and in Obsidian); checklists as `- [ ]` and `- [x]`
+(also GitHub and Obsidian syntax); foldable sections as
 `<details><summary>…</summary>…</details>`; Mermaid (` ```mermaid `); maths (`$…$`, `$$…$$`); relative links,
 including to other projects (`../moon/partitions.md`); islands (§7).
 
@@ -324,8 +329,8 @@ line, rule and fix. It checks:
   project; no symlinks; no paths differing only in letter case; no file/folder URL clashes;
 - **HTML and islands** (§7.4);
 - **secrets:** high-confidence patterns (GitHub, AWS, OpenAI, Anthropic, Slack, private-key blocks, long
-  random values after `key=`/`secret=`/`token=`) are errors. Email addresses and private IPs are warnings,
-  except documentation examples (`example.com`, RFC 5737 ranges). A line ending in
+  random values set to a name ending in `key`, `secret` or `token`) are errors. Email addresses (except on
+  example domains) and private network addresses (RFC 1918, `100.64.0.0/10`) are warnings. A line ending in
   `<!-- lantern-allow: <rule> -->` is exempt from that rule.
 
 ## 7. The design kit and islands
@@ -343,7 +348,8 @@ is parsed and before any island's own module script.
 
 The kit provides colours as tokens (its CSS writes a colour nowhere else, which a test checks), spacing
 and type, components and a small JS API. Light and dark follow the system setting and the site's toggle.
-Its parts are keyboard-reachable with visible focus and AA contrast; islands carry their `data-title` as their accessible name.
+Its parts are keyboard-reachable with visible focus and AA contrast; islands carry their `data-title` as their
+accessible name, and each checklist box its item's words.
 
 - `kit/manifest.json` is the kit's contract: version, components, data-block schemas, allowed tags and
   classes, API names. The checker reads it. When a kit change breaks old notes, the checker names each one.
@@ -674,6 +680,10 @@ the same way.
   theme and still reach no other site: workers from the site itself (`worker-src 'self'`: search runs in a
   worker) and `data:` images (`img-src 'self' data:`: the theme's icons are `data:` SVGs in its
   stylesheets). Also `nosniff` and `Referrer-Policy: no-referrer`.
+- Every response also says `Cache-Control: no-cache`: a browser keeps its copy but asks before reusing it,
+  so a phone shows a new build as soon as a desktop does (without it, browsers guessed how long to keep
+  a page, and phones kept them longer). A file goes with an `ETag`, a hash of the bytes sent, so asking
+  again costs a `304` when nothing changed; a page whose banner appears or goes gets a new one.
 - **What this blocks:** fetch, XHR, WebSockets, images, fonts and workers to other sites.
 - **What it doesn't block:** navigation. A script can still send data out by changing the page's address or
   opening a window; CSP has no rule for that.
@@ -758,7 +768,8 @@ src/lantern/
   kit/                   lantern.css (tokens, fonts, components), site.css (the theme's look),
                          lantern.js, threads.js (the thread panel), mermaid-look.js, vendor/ (+ LOCK: version,
                          source, npm integrity and each file's sha256; licences), manifest.json, favicon.svg (the tab icon)
-  guide/ templates/      package data, read by the CLI and by site/model
+  guide/                 guide.md, the format guide, and text(manifest, section), which fills in its lists
+  templates/             the note template, read by scaffold
 tests/
 ```
 
@@ -768,8 +779,10 @@ tests/
   class); `check` has no network and no clone of its own (the caller passes the tree); `publish` never
   touches the forge (`cli` asks `improve` about threads on removed notes); nothing else imports `cli` or
   `service`; only `forge/github.py` talks to the GitHub API. `build_loop` calls check, then the model,
-  then the renderer; `check` and `site` both read charts through `chart`. One-time migrations get their own
-  folder when the first is needed.
+  then the renderer; `check` and `site` both read charts through `chart`. `guide` reads the kit's
+  manifest through `check`, the chart block's name from `chart` and the file types from `space`; only
+  `cli` imports it. One-time
+  migrations get their own folder when the first is needed.
 - **The contracts** other things depend on, each with a version where it outlives a release: the notes repo
   and `meta.yaml` format with its commit trailers (§3.3), front matter (§6), `ThreadMeta` (`v`, §8.3), `--json` output (`v`, §5).
   Within one pin: `kit/manifest.json` (§7.1), the page contract (§8.2), the forge interface (§8.3),
