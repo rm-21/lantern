@@ -611,6 +611,12 @@ body[data-md-color-scheme] .md-typeset :is(h1, h2, h3, h4) {
   display: none;
 }
 
+/* Checklists (`- [ ]`, `- [x]`): the theme draws an open item's ring in --lt-faint (through its
+   variables above) but a done item's tick in a fixed bright green; tick it in the accent instead. */
+.md-typeset [type="checkbox"]:checked + .task-list-indicator::before {
+  background-color: var(--lt-accent);
+}
+
 .md-typeset table:not([class]) {
   overflow: hidden;
   border: 1px solid var(--lt-border);

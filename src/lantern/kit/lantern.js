@@ -251,6 +251,16 @@ function nameIslands() {
   }
 }
 
+/** Name each checklist box by its item's own words (not those of a list nested in it): the theme
+ *  puts the box in an empty label, so a screen reader would read "checkbox" and nothing else. */
+function nameChecklists() {
+  for (const box of document.querySelectorAll(".task-list-item input[type=checkbox]")) {
+    const item = box.closest(".task-list-item").cloneNode(true);
+    for (const nested of item.querySelectorAll("ul, ol")) nested.remove();
+    box.setAttribute("aria-label", item.textContent.trim().replace(/\s+/g, " "));
+  }
+}
+
 /** Chart.js keeps the scales, hover, tooltips, gaps and animation; this plugin only draws the marks
  *  and the grid with rough.js, so they look sketched. A fixed seed keeps the strokes still between
  *  redraws, and the shapes are cached by their geometry, so hovering doesn't recompute them. */
@@ -589,6 +599,7 @@ document.addEventListener("pointerover", (event) => {
   if (event.target instanceof Element && event.target.closest(".md-logo")) flicker();
 });
 nameIslands();
+nameChecklists();
 renderMath();
 drawCharts();
 localDates();

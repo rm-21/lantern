@@ -11,6 +11,10 @@ A footnote, too.[^1]
 - with items
     1. and a numbered one inside
 
+- [x] A checklist item done
+- [ ] and one still to do
+    - [ ] with a step inside it
+
 | Term | Meaning |
 |------|---------|
 | Island | A small interactive block inside a note |

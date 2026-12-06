@@ -72,6 +72,7 @@ pymdownx.superfences.custom_fences = [
   { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]
 pymdownx.quotes.callouts = true
+pymdownx.tasklist.custom_checkbox = true
 """
 
 # The theme: no web fonts from Google (the CSP blocks them; the kit serves its own), the light and

@@ -31,6 +31,9 @@ Prose word plughword. See [the other](b.md#second-heading) and [moon](../moon/x.
 > [!tip]
 > A callout.
 
+- [ ] To do
+- [x] Done
+
 ```python
 def zorblax(): pass
 ```
@@ -130,6 +133,9 @@ def test_neutral_syntax_renders(site: Path) -> None:
     assert '<a href="../b/#second-heading">the other</a>' in page
     assert '<a href="../../moon/x/">moon</a>' in page
     assert "Hidden <strong>folded</strong> text." in page
+    assert page.count('<ul class="task-list">') == 1
+    assert '<input type="checkbox" disabled/><span class="task-list-indicator">' in page
+    assert '<input type="checkbox" disabled checked/><span class="task-list-indicator">' in page
     assert '<a href="../../orbit/a/">a</a>' in html(site, "/moon/x/")
 
 

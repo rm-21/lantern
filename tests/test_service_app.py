@@ -187,6 +187,39 @@ def test_every_response_carries_the_security_headers(client: Client, remote: Pat
     assert response.getheader("Content-Security-Policy") == SECURITY_HEADERS["Content-Security-Policy"]
 
 
+def test_every_response_asks_the_browser_to_check_before_reusing_it(
+    client: Client, remote: Path, tmp_path: Path
+) -> None:
+    assert client.get("/").getheader("Cache-Control") == "no-cache"  # the placeholder, before a build
+    built(client, remote, tmp_path)
+    for path in ["/", "/nowhere", "/api/status", "/orbit/a", "/assets/app.js"]:
+        assert client.get(path).getheader("Cache-Control") == "no-cache", path
+    assert client.get("/", method="DELETE").getheader("Cache-Control") == "no-cache"  # answered by http.server
+
+
+def test_a_file_unchanged_since_the_browser_fetched_it_is_a_304(client: Client, remote: Path, tmp_path: Path) -> None:
+    built(client, remote, tmp_path)
+    first = client.get("/assets/app.js")
+    etag = first.getheader("ETag")
+    assert etag is not None
+    for asked in [etag, f"W/{etag}", f'"other", {etag}', "*"]:
+        again = client.request("GET", "/assets/app.js", headers={"If-None-Match": asked})
+        assert (again.status, again.body, again.getheader("ETag")) == (304, "", etag), asked
+        assert again.getheader("Cache-Control") == "no-cache"
+    assert client.request("GET", "/assets/app.js", headers={"If-None-Match": '"other"'}).status == 200
+    assert client.get("/orbit/a/").getheader("ETag") not in {None, etag}
+
+
+def test_a_page_whose_banner_changes_gets_a_new_tag(client: Client, remote: Path, tmp_path: Path) -> None:
+    built(client, remote, tmp_path)
+    before = client.get("/").getheader("ETag")
+    push_from_elsewhere(remote, tmp_path, {".lantern/meta.yaml": "format: 99\n"})
+    client.builder.poll()
+    after = client.request("GET", "/", headers={"If-None-Match": before or ""})
+    assert after.status == 200
+    assert after.getheader("ETag") != before
+
+
 def test_a_folder_without_its_slash_is_redirected(client: Client, remote: Path, tmp_path: Path) -> None:
     built(client, remote, tmp_path)
     assert client.get("/orbit/a").getheader("Location") == "/orbit/a/"

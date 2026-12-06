@@ -14,6 +14,8 @@ In a project:
   files or folders to take notes only from them.
 - `lantern new "<title>" [--dir D] [--file F]` creates a note from the template.
 - `lantern check [files…] [--json]` checks the notes against the format.
+- `lantern guide [section]` prints the format guide: what a note can hold (callouts, checklists, Mermaid, maths,
+  charts, islands) and how to publish it. Agents read it before writing notes.
 - `lantern publish [-m M] [--dry-run] [--takeover]` publishes them to the notes repo; `lantern unpublish --name N`
   takes a project out.
 

@@ -23,7 +23,7 @@ short; sharpen a rule rather than adding a second one.
   onto it; a value that must be copied where it can't be imported (an SVG, a template) gets a test
   comparing the copy to its source. When one member of a family has a constant, give its siblings
   theirs too. A closed set of kinds is declared once (a type's fields or one table); every other list,
-  order or lookup of it is derived from that declaration, never typed out again; a lookup by kind
+  order or lookup of it is derived from that declaration, never typed out again (a list in a doc is filled in from it or tested against it); a lookup by kind
   matches subclasses (`isinstance`), and a test walks every member against the table.
 - Code reading data that passed a validator assumes only what the validator checks: read its rules
   before relying on uniqueness, reserved names or a normal form.
@@ -50,3 +50,7 @@ short; sharpen a rule rather than adding a second one.
   its pseudo-elements.
 - Anything that animates is tested both ways (entering and leaving a state, and that the initial state
   doesn't animate) at every breakpoint whose rules differ, measured frame by frame.
+- Every example and instruction in a user-facing doc is checked by running it: a test feeds each
+  example to the tool's own loader or checker, placed where the doc says it lives (a nested folder, not
+  only the top), and step-by-step instructions are followed once from an empty start, along each path
+  they offer, before they ship.
