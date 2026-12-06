@@ -16,6 +16,29 @@ from lantern.service import threads
 KIT = resources.files("lantern") / "kit"
 
 
+_COLOUR = re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(", re.IGNORECASE)
+_DECLARATION = re.compile(r"(?<=[{;])\s*([\w-]+)\s*:\s*([^;{}]+)(?=[;}])")
+
+
+def test_the_kits_styles_take_every_colour_from_a_token() -> None:
+    """A colour is written only where a token (a custom property) is set, so both schemes stay in step.
+
+    Hex values and colour functions are caught; a named colour such as `black` is not.
+    """
+    found = []
+    for sheet in KIT.iterdir():
+        if not sheet.name.endswith(".css"):
+            continue
+        css = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.DOTALL)
+        css = re.sub(r"url\([^)]*\)", "url()", css)  # an icon's own drawing colour is masked away
+        found += [
+            f"{sheet.name}: {name}: {value.strip()}"
+            for name, value in _DECLARATION.findall(css)
+            if not name.startswith("--") and _COLOUR.search(value)
+        ]
+    assert found == []
+
+
 def test_every_vendored_file_is_in_the_lock_with_its_hash() -> None:
     vendor = Path(str(KIT / "vendor"))
     lock = json.loads((vendor / "LOCK").read_text(encoding="utf-8"))

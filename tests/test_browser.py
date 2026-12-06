@@ -380,8 +380,6 @@ def test_the_logos_flame_goes_out_while_the_reader_is_away_and_lights_on_their_r
     flame = page.locator(".md-header .lt-logo .flame")
     page.clock.resume()
     expect(flame).to_have_css("opacity", "0")  # gone out
-    paused = "[...document.querySelector('.md-header .lt-logo').getAnimations({ subtree: true })].map(a => a.playState)"
-    assert set(page.evaluate(paused)) == {"paused"}  # out, it draws no frames
     page.mouse.move(200, 300)
     assert not page.evaluate(idle)
     expect(flame).to_have_css("opacity", "1")  # alight again
@@ -393,6 +391,40 @@ def test_the_logos_flame_goes_out_while_the_reader_is_away_and_lights_on_their_r
     assert page.evaluate(idle)  # out at once in a background tab
     page.evaluate(hide, False)
     assert not page.evaluate(idle)  # and alight when the reader comes back to it
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+def test_the_logos_flame_flickers_in_bursts_and_stands_still_between_them(
+    site: Site, browser: Browser, width: int
+) -> None:
+    page, _ = watched_page(browser, site.base, viewport={"width": width, "height": 800})
+    page.clock.install()
+    page.goto(f"{site.base}/")
+    flickering = "document.documentElement.hasAttribute('data-lt-flicker')"
+    running = """[...document.querySelectorAll('.lt-logo')].flatMap(logo => logo.getAnimations({ subtree: true }))
+      .filter(a => a.animationName === 'lt-flicker' || a.animationName === 'lt-glow').length"""
+    assert page.evaluate(flickering)  # as the page opens
+    assert page.evaluate(running) > 0
+    page.clock.fast_forward("00:03")
+    assert not page.evaluate(flickering)
+    assert page.evaluate(running) == 0  # still: no animation, so no frames drawn
+    page.clock.fast_forward("00:12")
+    assert not page.evaluate(flickering)  # at least 15 s between bursts
+    page.clock.fast_forward("00:08")
+    assert page.evaluate(flickering)  # and at most 20
+    page.clock.fast_forward("00:03")
+    assert not page.evaluate(flickering)
+    page.locator(".md-logo:visible").first.hover()
+    assert page.evaluate(flickering)  # hovered, it flickers at once
+    page.clock.fast_forward("00:03")
+    page.mouse.move(width // 2, 400)
+    page.clock.fast_forward("01:50")  # the reader goes away: two minutes since the last input
+    page.clock.fast_forward("00:20")
+    assert page.evaluate("document.documentElement.hasAttribute('data-lt-idle')")
+    page.clock.fast_forward("01:00")
+    assert not page.evaluate(flickering)  # out, it never flickers
+    page.mouse.move(width // 2, 300)
+    assert page.evaluate(flickering)  # lit again, it flickers
 
 
 @pytest.mark.parametrize("width", [1280, 375])
@@ -423,6 +455,24 @@ def test_the_thread_panel_slides_out_as_it_slid_in_and_the_toolbar_moves_with_it
             assert len({right for *_, right, _ in frames}) > 3, frames
         else:  # it moves between the bottom and the top of the screen, fading in where it lands
             assert len({bar for *_, bar in frames if bar not in ("0", "1")}) > 3, frames
+
+
+@pytest.mark.parametrize("width", [375, 768, 959])
+def test_the_threads_button_keeps_clear_of_the_page_contents_button(site: Site, browser: Browser, width: int) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": width, "height": 800})
+    overlap = """() => {
+      const a = document.querySelector('.lt-toolbar').getBoundingClientRect();
+      const b = document.querySelector('.md-sidebar-button').getBoundingClientRect();
+      return b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }"""
+    assert page.locator(".md-sidebar-button").is_visible()  # below the wide layout, the theme shows it
+    assert not page.evaluate(overlap)
+    page.locator(".lt-toolbar .lt-button", has_text="Threads").click()
+    expect(page.locator(".lt-panel")).to_be_visible()
+    shut = page.locator(".lt-panel").get_by_role("button", name="Close")
+    shut.click()
+    expect(page.locator(".lt-panel")).to_be_hidden()
+    assert not page.evaluate(overlap)  # nor after the panel has been open
 
 
 def test_nothing_moves_for_a_reader_who_asks_for_reduced_motion(site: Site, browser: Browser) -> None:

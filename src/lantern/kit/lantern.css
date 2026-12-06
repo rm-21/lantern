@@ -31,6 +31,9 @@
   --lt-pace: 0.25s; /* everything that opens, turns, slides or rises */
   --lt-slow: 0.7s; /* the logo's flame going out or lighting */
   --lt-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --lt-shadow-soft: rgb(0 0 0 / 20%); /* under the panel */
+  --lt-shadow: rgb(0 0 0 / 25%); /* under a floating button */
+  --lt-shadow-lifted: rgb(0 0 0 / 30%); /* under a hovered one */
 }
 
 /* Paper and ink. */
@@ -387,13 +390,13 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   background: var(--lt-surface);
   font-family: var(--lt-font-text);
   font-size: 13px;
-  box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
+  box-shadow: 0 2px 12px var(--lt-shadow);
   transition: transform var(--lt-quick) ease, box-shadow var(--lt-quick) ease;
 }
 
 .lt-toolbar .lt-button:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+  box-shadow: 0 4px 16px var(--lt-shadow-lifted);
 }
 
 .lt-panel {
@@ -408,7 +411,7 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   background: var(--lt-background);
   color: var(--lt-text);
   border-left: 1px solid var(--lt-border);
-  box-shadow: -2px 0 12px rgb(0 0 0 / 20%);
+  box-shadow: -2px 0 12px var(--lt-shadow-soft);
   font-size: 0.75rem;
   --lt-panel-away: translateX(16px); /* where it slides in from and out to */
   transition:
@@ -578,7 +581,7 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
     max-height: 75vh;
     border-left: 0;
     border-top: 1px solid var(--lt-border);
-    box-shadow: 0 -2px 12px rgb(0 0 0 / 20%);
+    box-shadow: 0 -2px 12px var(--lt-shadow-soft);
     --lt-panel-away: translateY(16px); /* a sheet rises */
   }
 

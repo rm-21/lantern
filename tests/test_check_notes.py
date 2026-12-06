@@ -18,6 +18,13 @@ def test_an_impossible_date_is_a_finding_not_a_crash(run: Run) -> None:
     assert "isn't valid YAML: month must be in 1..12" in found.message
 
 
+def test_front_matter_nested_past_pythons_stack_is_a_finding_not_a_crash(run: Run) -> None:
+    deep = "[" * 5000 + "]" * 5000
+    (found,) = run({"orbit/a.md": f"---\nid: 01JF3K8V2M\ntitle: A\nsummary: S\ntags: {deep}\n---\nBody.\n"})
+    assert found.rule == "front-matter"
+    assert "nested too deeply" in found.message
+
+
 def test_unclosed_front_matter_says_so(run: Run) -> None:
     (found,) = run({"orbit/a.md": "---\nid: 01JF3K8V2M\ntitle: A\nsummary: S\nBody.\n"})
     assert (found.line, found.rule) == (1, "front-matter")
