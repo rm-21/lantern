@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from helpers import SERVICE_START, Clock, git, good_space, head_of, note, push_from_elsewhere, service_builder
 
-from lantern import auth
+from lantern import VERSION, auth
 from lantern.check import load_manifest
 from lantern.git_repo import Clone, GitError
 from lantern.service import build_loop
@@ -225,13 +225,69 @@ def test_a_restarted_service_serves_and_reports_the_last_build(
     assert len(render.models) == 1  # the served commit isn't built again
 
 
-def test_an_unreadable_build_record_counts_as_unbuilt(
-    tmp_path: Path, remote: Path, render: FakeRender, clock: Clock, caplog: pytest.LogCaptureFixture
+def record_version_as(builder: Builder, version: str | None) -> None:
+    """Rewrite the served build's record as though another version of Lantern (or one before 0.1.2) built it."""
+    file = builder.data / build_loop.CURRENT / build_loop.BUILD_FILE
+    record = json.loads(file.read_text())
+    record.pop("version")
+    file.write_text(json.dumps(record if version is None else {**record, "version": version}))
+
+
+@pytest.mark.parametrize("version", ["0.0.1", None])
+def test_a_site_another_version_built_is_built_again_after_a_restart(
+    tmp_path: Path,
+    remote: Path,
+    render: FakeRender,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+    version: str | None,
 ) -> None:
     push_from_elsewhere(remote, tmp_path, good_space())
     builder = service_builder(tmp_path, str(remote), render, clock)
     builder.poll()
-    (builder.data / build_loop.CURRENT / build_loop.BUILD_FILE).write_text("{not json")
+    record_version_as(builder, version)
+    again = service_builder(tmp_path, str(remote), render, clock)
+    assert again.status().commit == head_of(remote)  # still served while it is built again
+    caplog.set_level("INFO")
+    again.poll()
+    assert len(render.models) == 2
+    built_by = f"lantern {version}" if version else "a lantern before 0.1.2"
+    assert f"{built_by} built it, this is lantern {VERSION}" in caplog.text
+    record = json.loads((again.data / build_loop.CURRENT / build_loop.BUILD_FILE).read_text())
+    assert record["version"] == VERSION
+    again.poll()
+    assert len(render.models) == 2  # once
+
+
+def test_a_site_another_version_built_stays_up_when_building_it_again_fails(
+    tmp_path: Path, remote: Path, render: FakeRender, clock: Clock
+) -> None:
+    push_from_elsewhere(remote, tmp_path, good_space())
+    builder = service_builder(tmp_path, str(remote), render, clock)
+    builder.poll()
+    record_version_as(builder, "0.0.1")
+    again = service_builder(tmp_path, str(remote), render, clock)
+    render.fail = RenderError("the new version can't build it")
+    again.poll()
+    assert "can't build it" in (again.status().build_error or "")
+    assert "orbit/" in served(again)
+    again.poll()
+    assert len(render.models) == 2  # not tried again until the branch moves
+    render.fail = None
+    push_from_elsewhere(remote, tmp_path, {"orbit/c.md": note(note_id="C000000001")})
+    again.poll()
+    assert len(render.models) == 3
+    assert again.status().build_error is None
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", "null"])
+def test_an_unreadable_build_record_counts_as_unbuilt(
+    tmp_path: Path, remote: Path, render: FakeRender, clock: Clock, caplog: pytest.LogCaptureFixture, text: str
+) -> None:
+    push_from_elsewhere(remote, tmp_path, good_space())
+    builder = service_builder(tmp_path, str(remote), render, clock)
+    builder.poll()
+    (builder.data / build_loop.CURRENT / build_loop.BUILD_FILE).write_text(text)
     again = service_builder(tmp_path, str(remote), render, clock)
     assert again.status().commit is None
     assert "build.json can't be read" in caplog.text
@@ -285,7 +341,7 @@ def test_an_empty_space_builds_and_its_record_holds_the_commit_and_time(
     builder = service_builder(tmp_path, str(remote), render, clock)
     builder.poll()
     record = json.loads((builder.data / build_loop.CURRENT / build_loop.BUILD_FILE).read_text())
-    assert record == {"commit": head_of(remote), "built_at": SERVICE_START.isoformat()}
+    assert record == {"commit": head_of(remote), "built_at": SERVICE_START.isoformat(), "version": VERSION}
 
 
 def test_a_branch_moved_back_to_the_served_commit_clears_the_failure(

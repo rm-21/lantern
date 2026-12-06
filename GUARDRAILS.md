@@ -30,7 +30,8 @@ short; sharpen a rule rather than adding a second one.
 - Reading a file or parsing text that a person or another machine wrote catches everything the read
   and the parse can raise (OS errors, bad encoding, and a library's errors beyond its documented base
   class) and every shape the data can take (a list where an object was expected), and says which file
-  to fix; never a traceback. A value from a request is checked for type, valid Unicode and size before
+  to fix; never a traceback. Every handler around reads of the same data catches one named tuple of
+  exceptions, so widening it for one widens it for all. A value from a request is checked for type, valid Unicode and size before
   any conversion that can fail on it. When a function's errors change, recheck every caller,
   including those that pass it text they built themselves.
 - A doc that lists a command's cases (what it does, skips, refuses or falls back to), or a folder's files,

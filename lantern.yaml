@@ -1,0 +1,8 @@
+version: 1
+project_id: 9MPRHPGJ4T       # never change it: it proves which project owns its folder
+name: lantern-docs           # its folder in the space: lowercase words joined by hyphens
+title: Lantern
+summary: How Lantern itself works, from a note in a project to a page on the site.
+root: notes
+include:
+  - how-lantern-works.md

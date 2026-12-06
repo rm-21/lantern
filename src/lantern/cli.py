@@ -7,11 +7,10 @@ import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from enum import IntEnum
-from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, Protocol, TextIO
 
-from lantern import auth, config, git_repo, publish, scaffold, scratch, settings, space
+from lantern import VERSION, auth, config, git_repo, publish, scaffold, scratch, settings, space
 from lantern.check import Finding, check, error_count, load_manifest, overlay_tree
 from lantern.service import app
 
@@ -134,7 +133,7 @@ def main(
     """
     env = os.environ if env is None else env
     if list(argv[:1]) == ["--version"]:  # before parsing: it needs no command
-        print(f"lantern {version('lantern')}", file=out)
+        print(f"lantern {VERSION}", file=out)
         return Exit.OK
     try:
         args = _parser().parse_args(argv)

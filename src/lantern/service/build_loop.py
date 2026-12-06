@@ -5,11 +5,11 @@ The data folder holds:
 - ``repo/``: a full clone of the notes repo, so page dates come from the whole history;
 - ``builds/<commit>-<random>/``: one build: ``notes/`` (the exported commit), ``render/`` (Zensical's
   project, with the HTML in ``render/site``), ``ids.json`` (the note index) and ``build.json``
-  (the commit and when it was built);
+  (the commit, when it was built, and the version of Lantern that built it);
 - ``current``: a link to the build being served, replaced in one step.
 
 A commit that fails to build keeps the last good site up and isn't tried again until the main
-branch moves.
+branch moves. A site another version of Lantern built is built again, so an upgrade shows at its first poll.
 """
 
 import json
@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
-from lantern import auth, space
+from lantern import VERSION, auth, space
 from lantern.check import KitManifest, check, errors, folder_tree
 from lantern.git_repo import Clone, GitError
 from lantern.site import zensical
@@ -49,6 +49,9 @@ NOTES_DIR = "notes"
 RENDER_DIR = "render"
 NOTE_INDEX = "ids.json"
 BUILD_FILE = "build.json"
+
+_UNREADABLE_BUILD = (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError)
+"""What reading a build's record or note index raises when a file is missing, damaged or of another shape."""
 
 _log = logging.getLogger(__name__)
 
@@ -151,7 +154,7 @@ class Builder:
         self._fetch_failures = 0
         self._lock = threading.Lock()
         self._last_served: tuple[str, Served] | None = None
-        commit, built_at = self._served_build()
+        commit, built_at, self._built_by = self._served_build()
         self._status = Status(started_at=clock(), commit=commit, built_at=built_at)
 
     def status(self) -> Status:
@@ -185,7 +188,7 @@ class Builder:
                 return self._last_served[1]
         try:
             served = Served(_read_record(folder)[0], load_note_index(folder / NOTE_INDEX))
-        except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError) as problem:
+        except _UNREADABLE_BUILD as problem:
             _log.warning("the served build in %s can't be read (%s): threads wait for the next build", folder, problem)
             return None
         with self._lock:
@@ -219,12 +222,16 @@ class Builder:
             return min(POLL_SECONDS * 2**self._fetch_failures, MAX_BACKOFF_SECONDS)
         self._fetch_failures = 0
         self._update(last_fetch_at=self.now(), fetch_error=None)
-        if head == self.status().commit:  # also when the branch was moved back to it
+        unchanged = head == self.status().commit
+        if unchanged and self._built_by == VERSION:  # also when the branch was moved back to it
             self._failed = None
             self._update(build_error=None)
             return POLL_SECONDS
         if head == self._failed:
             return POLL_SECONDS
+        if unchanged:
+            built_by = f"lantern {self._built_by}" if self._built_by else "a lantern before 0.1.2"
+            _log.info("building commit %s again: %s built it, this is lantern %s", head[:12], built_by, VERSION)
         try:
             self._build(head)
         except Exception as problem:  # anything at all keeps the last good site up
@@ -240,16 +247,16 @@ class Builder:
         with self._lock:
             self._status = replace(self._status, **changes)
 
-    def _served_build(self) -> tuple[str | None, datetime | None]:
-        """The commit and build time of the build ``current`` links to, if it can be read."""
+    def _served_build(self) -> tuple[str | None, datetime | None, str | None]:
+        """The commit, build time and Lantern version of the build ``current`` links to, if it can be read."""
         file = self.data / CURRENT / BUILD_FILE
         try:
             return _read_record(file.parent)
         except FileNotFoundError:
-            return None, None
-        except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as problem:
+            return None, None, None
+        except _UNREADABLE_BUILD as problem:
             _log.warning("%s can't be read (%s): the site counts as unbuilt until the next build", file, problem)
-            return None, None
+            return None, None, None
 
     def _fetch(self) -> str:
         """Fetch the main branch, cloning first when the clone is missing or has never fetched it."""
@@ -293,13 +300,14 @@ class Builder:
             )
             write_note_index(model, folder / NOTE_INDEX)
             built_at = self.now()
-            record = {"commit": commit, "built_at": built_at.isoformat()}
+            record = {"commit": commit, "built_at": built_at.isoformat(), "version": VERSION}
             (folder / BUILD_FILE).write_text(json.dumps(record) + "\n", encoding="utf-8")
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
         self._swap(folder)
         self._failed = None
+        self._built_by = VERSION
         self._update(commit=commit, built_at=built_at, build_error=None)
         _log.info("built commit %s in %.1f s", commit[:12], (built_at - started).total_seconds())
 
@@ -319,10 +327,11 @@ class Builder:
                 shutil.rmtree(build, ignore_errors=True)
 
 
-def _read_record(folder: Path) -> tuple[str, datetime]:
-    """The commit and build time a build folder's record holds."""
+def _read_record(folder: Path) -> tuple[str, datetime, str | None]:
+    """The commit, build time and Lantern version a build folder's record holds (no version before 0.1.2)."""
     record = json.loads((folder / BUILD_FILE).read_text(encoding="utf-8"))
-    return str(record["commit"]), datetime.fromisoformat(record["built_at"])
+    built_by = record.get("version")
+    return str(record["commit"]), datetime.fromisoformat(record["built_at"]), str(built_by) if built_by else None
 
 
 def _for_the_service(problem: Exception) -> str:
