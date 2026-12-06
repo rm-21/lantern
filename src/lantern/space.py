@@ -61,7 +61,9 @@ ASSETS_DIR = "assets"
 """The folder, at the top of a project, holding its images and data files."""
 TAGS_DIR = "tags"
 """The top-level folder of the site holding Lantern's tags page."""
-RESERVED_NAMES = frozenset({ASSETS_DIR, TAGS_DIR, "search", "api", "lantern"})
+LANTERN_DIR = "lantern"
+"""The top-level folder of the site holding the kit and its gallery."""
+RESERVED_NAMES = frozenset({ASSETS_DIR, TAGS_DIR, LANTERN_DIR, "search", "api"})
 """Top-level folders of the site that a project may not take as its name."""
 
 

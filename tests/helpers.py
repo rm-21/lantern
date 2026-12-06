@@ -1,8 +1,10 @@
 import json
 import os
+import socket
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -13,7 +15,7 @@ from lantern import git_repo, space
 from lantern.check import Finding, check, folder_tree, load_manifest
 from lantern.forge.base import READER, Closure, ForgeError, Health, Message, NotFoundError, Thread, ThreadMeta
 from lantern.git_repo import Clone
-from lantern.service import build_loop
+from lantern.service import app, build_loop, threads
 
 NOTE_ID = "01JF3K8V2M"
 
@@ -216,3 +218,24 @@ class FakeForge:
     def health(self) -> Health:
         self._call("health")
         return Health(self.token_expires_at)
+
+
+def free_port() -> int:
+    """A port on 127.0.0.1 that nothing listens on now."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def serve_app(
+    builder: build_loop.Builder, clock: Clock, *, with_threads: bool, origin: str | None, port: int = 0
+) -> Iterator[tuple[int, FakeForge]]:
+    """Run the web server on 127.0.0.1 in a thread over a fake forge; yields its port and the forge, then stops it."""
+    forge = FakeForge(clock)
+    api = threads.Threads(forge, builder.served, clock) if with_threads else None
+    server = app.make_server(builder, "127.0.0.1", port, api=api, origin=origin)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    yield server.server_address[1], forge
+    server.shutdown()
+    server.server_close()

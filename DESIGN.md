@@ -1,7 +1,7 @@
 # Lantern: design
 
 Status: design v6, 2026-12-05, after five review rounds (simplicity, completeness, accuracy, modularity,
-consistency). Build steps 1 to 5 (§11) are built.
+consistency). Build steps 1 to 6 (§11) are built.
 
 Lantern is a reading space for learning notes. Projects write Markdown notes. `lantern publish` copies them
 into one shared repo, and a small service on the Legion builds them into one website. You read there, and
@@ -166,13 +166,14 @@ Lantern-Source: <project commit sha, or "uncommitted">
 
 ### 3.4 Reading
 - **Home page:** every project (title, summary, page count, last update) and recently updated pages. With
-  nothing published yet it says so and points to the guide. A footer links the guide and the gallery.
+  nothing published yet it says so and points to the guide. It links the gallery (and, once it exists, the
+  guide).
 - **Project pages:** a project without an `index.md` gets one made for it (title, summary, page list).
 - **Search** covers every note's title, summary, tags, headings and text, plus the guide and the project
-  pages Lantern makes. Not code, islands, threads, the home page or the tags page. Results show the project.
+  pages Lantern makes. Not code, islands, charts, threads, the home page, the tags page or the gallery. Results show the project.
 - **Tags:** one tags page, made by Lantern, and chips on each page.
 - **Dates:** a page's "last update" is the newest commit that touched its file. Dates are stored in UTC and
-  shown in your local time (in UTC until build step 6).
+  shown in your local time.
 
 ### 3.5 Conversations
 1. On a page, select a passage (or tap a paragraph on a phone) → **Discuss** → write a question. A selection
@@ -320,10 +321,14 @@ line, rule and fix. It checks:
 ## 7. The design kit and islands
 
 ### 7.1 What it is
-`lantern.css` and `lantern.js`, loaded on every page, plus vendored copies of Chart.js, KaTeX and Mermaid
-(all MIT). Plain static files: no JS build step. Everything is served by the site itself, never from a CDN;
-the theme is pointed at the local Mermaid and KaTeX explicitly (their defaults load from CDNs, which the CSP
-blocks). Mermaid's own input limit (`maxTextSize`, 50,000 characters) stays on.
+`lantern.css` and `lantern.js` (with `threads.js`, the thread panel, which it imports), loaded on every page,
+plus vendored copies of Chart.js, KaTeX and Mermaid (all MIT). Plain static files: no JS build step. The
+renderer copies them to `/lantern/kit/`. Everything is served by the site itself, never from a CDN. Each
+library loads only on a page that uses it (the theme override looks for its markup in the page). Mermaid
+loads in the head, before the theme's bundle, which draws diagrams with a global `mermaid` and would
+otherwise fetch its own. `lantern.js` typesets maths with KaTeX itself. Mermaid's own input limit
+(`maxTextSize`, 50,000 characters) stays on. `lantern.js` is a module in the head, so it runs once the page
+is parsed and before any island's own module script.
 
 The kit provides colours as tokens, spacing and type, components and a small JS API. Light and dark follow
 the system setting and the site's toggle. Its parts are keyboard-reachable with visible focus and AA
@@ -331,13 +336,27 @@ contrast; islands carry their `data-title` as their accessible name.
 
 - `kit/manifest.json` is the kit's contract: version, components, data-block schemas, allowed tags and
   classes, API names. The checker reads it. When a kit change breaks old notes, the checker names each one.
-- `kit/vendor/LOCK` lists each vendored library's version, source URL and sha256, next to its licence. CI
+- `kit/vendor/LOCK` lists each vendored library's version, source URL, npm integrity and each file's sha256, next to its licence. CI
   checks it; `check-updates` watches it.
-- The gallery (`/lantern/gallery/`, one example of everything) is the kit's test.
+- The gallery (`/lantern/gallery/`, one example of everything, from `kit/gallery.md`) is the kit's test. It
+  passes the checker like any note, and the browser tests draw it.
+- Dates the site writes are in UTC; `lantern.js` shows them in the reader's time zone, with the full time
+  on hover.
 
 ### 7.2 Components, v1
 - ` ```lantern-chart ` (YAML: type, data or a data file, axes): a line, bar, area or scatter chart with hover
   and tap.
+  - `type`: `line`, `bar`, `area` or `scatter`; `title`, optional, also names it for screen readers.
+  - `data`: rows that are either lists, `[x, y1, y2…]` (one series takes its name from `y.label`; several are
+    numbered), or mappings, `{day: Mon, GET: 120, POST: 80}` (the first key is x, the others name the
+    series).
+  - `file`: instead of `data`, a `.csv` file (a header row names the columns) or a `.json` file (rows as in
+    `data`) in the project's `assets/`.
+  - `x` and `y`: `{label: …}`. y values are numbers; an empty or null one leaves a gap. A scatter chart's x
+    values are numbers too. In a CSV file a number is written in plain decimal (`12`, `-0.5`, `1e3`).
+  - `lantern/chart.py` reads a block into one shape for both the checker and the renderer, so a block that
+    passes `check` renders. The renderer inlines the data as JSON in the page, with a table of it in
+    `<noscript>`.
 - **Custom islands**, for anything else:
   ```html
   <div class="lt-island" id="merge-sim" data-title="How a merge combines parts">
@@ -365,7 +384,8 @@ More data blocks (plot with sliders, quiz, steps, timeline, compare) come in v1.
 - Scripts only `type="module"`, only inside an island, and without network, storage, navigation or dynamic
   code. The list of refused names lives once, in `kit/manifest.json`; the checker enforces it and the guide
   prints it from there.
-- Data blocks parse, match their schema, and contain no HTML.
+- Data blocks parse, match their schema, and contain no HTML; a chart's data, inline or from its file, reads
+  as a chart.
 
 This is a lint against mistakes, and it can be bypassed on purpose. What actually contains an island: §10.3.
 
@@ -396,7 +416,7 @@ Python would otherwise ignore it).
 A `Thread` is its number, its `ThreadMeta` fields (§8.3), `open`, `closure` (how it was closed: `how`,
 `commit`, `note`; null while open) and its `messages`, the question first. A `Message` is `{author, html,
 created_at}`. The service has no forge until build step 7 (`forge/github.py`): until then `serve` answers
-every threads request "threads are unavailable" (503) and `threads_ok` is false.
+every threads request 503, "this service has no forge", and `threads_ok` is false.
 
 - **Checks:** `note` must be in the current build's note index, and `page` must be that note's page (§6);
   `<n>` must be a Lantern thread. Writes need `X-Lantern: 1` and the site's own `Origin`, and message text
@@ -422,8 +442,16 @@ The panel handles loading, no threads, writing (the draft is kept until sent), a
 Discuss off, reading unaffected). It takes focus when it opens and announces send results to screen readers.
 Times show as "3 days ago", with the date on hover.
 
+On a note page a toolbar holds **Discuss** (shown while a passage of the note is selected, at most 500
+characters) and **Threads (n)**, the open threads. Passages with threads are highlighted (closed ones
+underlined), and are reached by click, tap or keyboard. The panel is a side drawer, a sheet over the bottom
+of the page at phone width. Offline is known from the browser's `offline` event, or from a send that can't
+reach the site: `navigator.onLine` is false wherever the browser sees no network interface.
+
 **Anchoring** (the W3C "text quote" idea): `quote`, `prefix` and `suffix` are taken from the **rendered** text,
-Unicode-normalised (NFC) with whitespace collapsed, and stop at the edges of their block. The page finds the
+Unicode-normalised (NFC) with whitespace collapsed, and stop at the edges of their block (prefix and suffix
+keep 64 characters at most). Islands, charts, diagrams and maths aren't part of that text, so a selection
+running into one is trimmed at it. The page finds the
 passage by quote, uses prefix and suffix to choose between repeats, then falls back to the heading. Not found
 → the thread shows at the top as "about an earlier version", with the quote. Anchoring is the page's job
 only; the service just checks lengths.
@@ -499,9 +527,10 @@ restarts) and `current`, a link to the build being served.
    five, by file, line and rule).
 5. **Build the site model** (projects, pages, URLs, menu, tags, dates, the note index), adding the guide and
    gallery from the package. Then **render** it with Zensical: write `zensical.toml` (the menu in order, an
-   explicit Markdown-extension list) and the pages, plus the kit (from build step 6, §11), and run
+   explicit Markdown-extension list) and the pages, plus the kit and the gallery (§7.1), and run
    `zensical build --strict` (a warning fails the build). Zensical handles callouts (`pymdownx.quotes`) and
-   `.md` links with their anchors itself. The renderer adds the rest: `markdown` on `<details>` so their
+   `.md` links with their anchors itself, and ` ```mermaid ` blocks become diagrams. The renderer adds the
+   rest: each ` ```lantern-chart ` block as its chart, its data inlined (§7.2), `markdown` on `<details>` so their
    Markdown renders, `data-search-exclude` on islands, code removed from the search index, the home page, a
    page for each project without an `index.md`, the tags page, tag chips linking to it, and the page
    contract of §8.2 (a theme override). Zensical puts titles into its HTML unescaped, so the renderer
@@ -635,6 +664,8 @@ src/lantern/
   improve.py             feedback, reply, resolve, open threads on removed notes (uses forge, scratch, space)
   notes_md.py            a small Markdown scanner for notes (fences, islands, headings, callouts, links,
                          inline HTML), with line numbers: used by the checker and the renderer
+  chart.py               lantern-chart blocks: their rows, inline or from a data file, read into one shape
+                         (used by the checker and the renderer)
   check/                 the checker: tree (folder and overlay), frontmatter, body, links, files,
                          html_islands, script (island code), secrets; reads kit/manifest.json
   forge/                 base.py (calls, types, errors), github.py (everything GitHub)
@@ -642,7 +673,8 @@ src/lantern/
                          (render(model, out, island_class=…)), theme/ (Zensical template overrides)
   service/               app.py (site + /api), threads.py (cache, limits, forge calls, daily backup),
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
-  kit/                   lantern.css, lantern.js, vendor/ (+ LOCK, licences), manifest.json, gallery
+  kit/                   lantern.css, lantern.js, threads.js (the thread panel), vendor/ (+ LOCK: version,
+                         source, npm integrity and each file's sha256; licences), manifest.json, gallery.md
   guide/ templates/      package data, read by the CLI and by site/model
 tests/
 ```
@@ -653,7 +685,8 @@ tests/
   class); `check` has no network and no clone of its own (the caller passes the tree); `publish` never
   touches the forge (`cli` asks `improve` about threads on removed notes); nothing else imports `cli` or
   `service`; only `forge/github.py` talks to the GitHub API. `build_loop` calls check, then the model,
-  then the renderer. One-time migrations get their own folder when the first is needed.
+  then the renderer; `check` and `site` both read charts through `chart`. One-time migrations get their own
+  folder when the first is needed.
 - **The contracts** other things depend on, each with a version where it outlives a release: the notes repo
   and `meta.yaml` format with its commit trailers (§3.3), front matter (§6), `ThreadMeta` (`v`, §8.3), `--json` output (`v`, §5).
   Within one pin: `kit/manifest.json` (§7.1), the page contract (§8.2), the forge interface (§8.3),
@@ -708,7 +741,10 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 - **Browser:** Playwright with the real headers (imported from `service/headers.py`): the gallery renders
   (charts, Mermaid, maths); anchoring finds a passage, survives an edit elsewhere, falls back after a
   rewrite, and trims a selection that runs into an island; phone layout; every panel state; an
-  accessibility (axe) check.
+  accessibility (axe) check, light and dark, of the content, the panel and the toolbar (the theme's own
+  sidebar and search button fail axe's contrast check, which is the theme's to fix). The site is served by
+  `make_server` over a fake forge; the browser is the Chromium Playwright pins (`playwright install
+  chromium`), and the tests fail if a page asks any other site for anything.
 - **CI** on the public repo runs all of it.
 
 ## 14. To verify while building
@@ -731,9 +767,11 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
     `data:` SVG images in its stylesheets, so the CSP allows both (§10.3); the theme's bundle can also load
     scripts from unpkg (polyfills, Mermaid, a lightbox, an editor) and ask `api.github.com` for a repo's
     release, which the CSP blocks.
-  - **Still open, for step 6:** the theme loads Mermaid from unpkg unless a global `mermaid` exists, so the
-    kit loads its copy first (in the override's `extrahead`); confirm in the browser that no CDN request is
-    made. KaTeX isn't loaded by the theme; the kit loads it.
+  - (checked in build step 6) the theme loads Mermaid from unpkg unless a global `mermaid` exists, so the
+    kit loads its copy first (in the override's `extrahead`); the browser tests confirm that no page asks
+    another site for anything. KaTeX isn't loaded by the theme; the kit loads it. `page.content` is
+    available in the override's head, which is how each library loads only where it is used. A `.md` file
+    in the docs folder becomes a page, so vendored licences are kept as `LICENSE`.
 - **Text selection on iOS Safari**, and tap-a-paragraph for Discuss, on a real phone.
 - **Rootless Docker** (the `Dockerfile` is written; not yet built, and its two base images still to be pinned
   by digest): container-root writing the bind-mounted data folder as your user; a full build with
