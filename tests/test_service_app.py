@@ -6,6 +6,7 @@ import socket
 from collections.abc import Iterator
 from dataclasses import dataclass, fields
 from datetime import timedelta
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -250,7 +251,7 @@ def test_status_reports_the_build(client: Client, remote: Path, tmp_path: Path) 
     assert response.getheader("Content-Type") == "application/json; charset=utf-8"
     document = json.loads(response.body)
     assert document == {
-        "version": document["version"],
+        "version": version("lantern"),
         "commit": head_of(remote),
         "built_at": "2026-12-05T09:00:00+00:00",
         "last_fetch_at": "2026-12-05T09:00:00+00:00",
@@ -262,7 +263,6 @@ def test_status_reports_the_build(client: Client, remote: Path, tmp_path: Path) 
         "token_expires_at": None,
         "token_expires_soon": False,
     }
-    assert document["version"]
 
 
 def test_status_reports_problems_and_staleness(client: Client, tmp_path: Path, remote: Path) -> None:

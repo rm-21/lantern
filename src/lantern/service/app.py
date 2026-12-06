@@ -22,12 +22,11 @@ from dataclasses import asdict, fields
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.metadata import version
 from pathlib import Path
 from types import FrameType
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from lantern import auth, git_repo
+from lantern import VERSION, auth, git_repo
 from lantern.check import load_manifest
 from lantern.forge.base import Message, Thread
 from lantern.service import build_loop, threads
@@ -84,7 +83,7 @@ def status_document(status: build_loop.Status, now: datetime, health: threads.He
         The document, ready for JSON.
     """
     return {
-        "version": version("lantern"),
+        "version": VERSION,
         "commit": status.commit,
         "built_at": _time(status.built_at),
         "last_fetch_at": _time(status.last_fetch_at),

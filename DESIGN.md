@@ -585,10 +585,12 @@ is the newest commit that touched its file) and loops every 120 s. A clone that 
 interrupted clone left without the main branch, is made again. In the data folder: `repo/` (the clone),
 `builds/<commit>-<random>/` (a new folder for every build, so building the served commit again never
 touches the live site: `notes/` the exported commit, `render/` Zensical's project with the HTML in
-`render/site`, `ids.json`, and `build.json` recording the commit and build time, read back when the service
-restarts) and `current`, a link to the build being served.
-1. `git fetch` (recording `last_fetch_at`). If `origin/main` is unchanged, or is a commit that already
-   failed, wait.
+`render/site`, `ids.json`, and `build.json` recording the commit, build time and the version of Lantern that
+built it, read back when the service restarts) and `current`, a link to the build being served.
+1. `git fetch` (recording `last_fetch_at`). If `origin/main` is unchanged and this version of Lantern built it,
+   or it is a commit that already failed, wait. A site another version built (or one from before 0.1.2, whose
+   record has no version) is built again, so an upgrade shows without a publish; until that build is done,
+   or if it fails, the old site stays up.
 2. Export that **fixed commit** into a new build folder, so a push during the build can't mix versions. The
    export ignores the commit's own `.gitattributes` and refuses symlinks, submodules and paths with `..`
    before writing anything (recipe in §10.5).
@@ -727,6 +729,7 @@ would add no safety, since authorship is only a convention.
 
 ```
 src/lantern/
+  __init__.py            VERSION, from the installed package: lantern --version, /api/status, each build's record
   cli.py                 argument parsing, output, exit codes
   config.py              lantern.yaml
   space.py               the notes repo's format: front matter, ids (format and generator), paths, pages and
