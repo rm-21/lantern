@@ -18,7 +18,8 @@
   "files": {
    "LICENSE": "cc815ed4fc045f0e991abb10395b7932bd028c6a067deb13316d6002105074e6",
    "geist-mono-latin-wght-italic.woff2": "7842d88c32207514dd03ddb9abc6c84b032d6fef58af1177e0b23f6554c80c75",
-   "geist-mono-latin-wght-normal.woff2": "684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc"
+   "geist-mono-latin-wght-normal.woff2": "684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc",
+   "geist-mono-symbols2-wght-normal.woff2": "5bb66d8319ba1602bb2eb67dce8d79c2b4687be8ce183a0574433e949b3c60ad"
   }
  },
  "katex": {

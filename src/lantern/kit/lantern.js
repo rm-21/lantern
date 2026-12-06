@@ -261,6 +261,14 @@ function nameChecklists() {
   }
 }
 
+/** Mark each code block that draws with box drawing or blocks (the range lantern.css gives the code
+ *  font's own cells), so its lines sit close enough for the vertical strokes to join (site.css). */
+function markDrawings() {
+  for (const code of document.querySelectorAll("pre > code")) {
+    if (/[\u2500-\u259f]/.test(code.textContent)) code.classList.add("lt-drawing");
+  }
+}
+
 /** Chart.js keeps the scales, hover, tooltips, gaps and animation; this plugin only draws the marks
  *  and the grid with rough.js, so they look sketched. A fixed seed keeps the strokes still between
  *  redraws, and the shapes are cached by their geometry, so hovering doesn't recompute them. */
@@ -600,6 +608,7 @@ document.addEventListener("pointerover", (event) => {
 });
 nameIslands();
 nameChecklists();
+markDrawings();
 renderMath();
 drawCharts();
 localDates();

@@ -572,6 +572,11 @@ body[data-md-color-scheme] .md-typeset :is(h1, h2, h3, h4) {
   line-height: 1.6;
 }
 
+/* A text diagram (lantern.js marks it): lines as tall as the box-drawing strokes, so they join. */
+.md-typeset pre > code.lt-drawing {
+  line-height: 1.3;
+}
+
 .md-typeset .admonition {
   margin: 1.1em 0; /* like any block; less right under a heading (the rule for blocks under one) */
 }

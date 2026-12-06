@@ -68,6 +68,20 @@ def test_every_vendored_file_is_in_the_lock_with_its_hash() -> None:
         assert entry["integrity"].startswith("sha512-")
 
 
+def test_a_text_diagram_is_marked_by_the_box_drawing_faces_own_range() -> None:
+    """lantern.js marks a code block by the range lantern.css gives the code font's box-drawing face."""
+    css = (KIT / "lantern.css").read_text(encoding="utf-8")
+    face = re.search(r"@font-face \{[^}]*symbols2[^}]*unicode-range: ([^;]+);", css)
+    script = re.search(
+        r"function markDrawings\(\) \{.*?/\[\\u(\w+)-\\u(\w+)\]/",
+        (KIT / "lantern.js").read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
+    assert face is not None
+    assert script is not None
+    assert f"U+{script[1].upper()}-{script[2].upper()}" in face[1].split(", ")
+
+
 def test_the_gallery_passes_the_checker_like_any_note(tmp_path: Path) -> None:
     top = write(tmp_path, {"orbit/.lantern.json": project_file("Orbit"), "orbit/gallery.md": note(GALLERY)})
     tree = folder_tree(top)
