@@ -7,7 +7,8 @@
 //
 // Charts and islands look drawn by hand (DESIGN.md §7.5): with the vendored rough.js, loaded on
 // pages that have either, a chart's marks and an island's shapes are redrawn as pencil sketches.
-// Without it they are drawn plain. The logo's flame burns while the reader is active (watchIdle).
+// Without it they are drawn plain. The logo's flame burns while the reader is active (watchIdle) and
+// flickers in bursts (flicker).
 
 import { startThreads } from "./threads.js";
 
@@ -541,6 +542,7 @@ function watchIdle() {
     last = Date.now();
     if (root.hasAttribute("data-lt-idle")) {
       delete root.dataset.ltIdle;
+      flicker(); // lit again, it flickers
       clearTimeout(timer);
       timer = setTimeout(check, IDLE_AFTER);
     }
@@ -558,7 +560,34 @@ function watchIdle() {
   else timer = setTimeout(check, IDLE_AFTER);
 }
 
+/** How long one burst of the flame's flicker lasts: site.css's lt-flicker on the outer flame. */
+const FLICKER_FOR = 2400;
+/** The still spell between bursts: at least this long, and up to FLICKER_SPREAD more. */
+const FLICKER_EVERY = 15000;
+const FLICKER_SPREAD = 5000;
+let flickerTimer = 0;
+
+/**
+ * Make the lit flame flicker for one burst (site.css animates it while `data-lt-flicker` is on
+ * <html>), then wait a still spell before the next. A flame that is out, or one mid-burst, is left
+ * alone. Bursts rather than a flicker without end, because Chrome draws every frame while an
+ * animation runs; between bursts it draws none.
+ */
+function flicker() {
+  const root = document.documentElement;
+  clearTimeout(flickerTimer);
+  if (!root.hasAttribute("data-lt-idle") && !root.hasAttribute("data-lt-flicker")) {
+    root.dataset.ltFlicker = "";
+    setTimeout(() => delete root.dataset.ltFlicker, FLICKER_FOR);
+  }
+  flickerTimer = setTimeout(flicker, FLICKER_FOR + FLICKER_EVERY + Math.random() * FLICKER_SPREAD);
+}
+
 watchIdle();
+flicker();
+document.addEventListener("pointerover", (event) => {
+  if (event.target instanceof Element && event.target.closest(".md-logo")) flicker();
+});
 nameIslands();
 renderMath();
 drawCharts();

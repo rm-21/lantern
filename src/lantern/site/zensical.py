@@ -111,6 +111,11 @@ _DETAILS = re.compile(r"<details(?![\w-])", re.IGNORECASE)
 _DIV = re.compile(r"^<div(?![\w-])", re.IGNORECASE)
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")  # Zensical colours its output even when it isn't a terminal
 _CODE = re.compile(r"<pre(?![\w-]).*?</pre>", re.IGNORECASE | re.DOTALL)
+# Inline code in search text, left as written, and the maths around it: \(…\) inline, \[…\] display.
+_INLINE_CODE = re.compile(r"(<code(?![\w-]).*?</code>)", re.IGNORECASE | re.DOTALL)
+_MATHS = re.compile(r"\\\((.*?)\\\)|\\\[(.*?)\\\]", re.DOTALL)
+_TEX_COMMAND = re.compile(r"\\([A-Za-z]+)")  # \min reads min
+_TEX_SPACE = re.compile(r"\\.")  # spacing like \, and an escaped character read as a space
 
 
 class RenderError(Exception):
@@ -184,7 +189,7 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
         output = _ANSI.sub("", result.stdout + report + "".join(f"{line}\n" for line in last_error))
         raise RenderError(f"zensical build failed:\n{output}")
     site = out / SITE_DIR
-    _drop_code_from_search(site / SEARCH_INDEX)
+    _clean_search(site / SEARCH_INDEX)
     return site
 
 
@@ -299,12 +304,24 @@ def _number_text(value: str | float) -> str:
     return str(value)
 
 
-def _drop_code_from_search(index_file: Path) -> None:
-    """Remove code blocks from the search index's text: search covers prose, not code (§3.4)."""
+def _clean_search(index_file: Path) -> None:
+    """Clean the search index's text: search covers prose, not code, and maths as plain text (§3.4)."""
     data = json.loads(index_file.read_text(encoding="utf-8"))
     for item in data["items"]:
-        item["text"] = _CODE.sub(" ", item["text"])
+        item["text"] = _plain_maths(_CODE.sub(" ", item["text"]))
     index_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def _plain_maths(text: str) -> str:
+    r"""Maths as a reader would type it in a search, ``\(\min(c, 2^n)\)`` as ``min(c, 2^n)``; code kept."""
+
+    def plain(maths: re.Match[str]) -> str:
+        tex = maths.group(1) if maths.group(1) is not None else maths.group(2)
+        words = _TEX_SPACE.sub(" ", _TEX_COMMAND.sub(r"\1", tex)).replace("{", "").replace("}", "")
+        return " ".join(words.split())
+
+    parts = _INLINE_CODE.split(text)  # the odd ones are inline code
+    return "".join(part if i % 2 else _MATHS.sub(plain, part) for i, part in enumerate(parts))
 
 
 # ── pages Lantern makes ──────────────────────────────────────────────────────

@@ -203,7 +203,7 @@ def test_only_space_parses_yaml() -> None:
     assert callers == ["space.py"]
 
 
-@pytest.mark.parametrize("text", ["when: 2024-13-45\n", "a: [unclosed\n"])
+@pytest.mark.parametrize("text", ["when: 2024-13-45\n", "a: [unclosed\n", "a: " + "[" * 5000 + "]" * 5000])
 def test_load_yaml_raises_yaml_errors_only(text: str) -> None:
     with pytest.raises(yaml.YAMLError):
         space.load_yaml(text)

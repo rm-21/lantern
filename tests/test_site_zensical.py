@@ -13,7 +13,7 @@ from lantern import space
 from lantern.check import check, folder_tree, load_manifest
 from lantern.site import zensical
 from lantern.site.model import build_model
-from lantern.site.zensical import RenderError, _drop_code_from_search, _prepare_body, render
+from lantern.site.zensical import RenderError, _clean_search, _prepare_body, render
 
 ISLAND_CLASS = load_manifest().island_class
 DAY = datetime(2026, 12, 1, tzinfo=UTC)
@@ -240,11 +240,27 @@ def test_search_loses_code_blocks_only(tmp_path: Path) -> None:
         "<pre>never closed, kept",
     ]
     index.write_text(json.dumps({"items": [{"text": text} for text in texts]}), encoding="utf-8")
-    _drop_code_from_search(index)
+    _clean_search(index)
     assert [item["text"] for item in json.loads(index.read_text(encoding="utf-8"))["items"]] == [
         "<p>the &lt;pre&gt; tag</p> <p>after</p>",
         "<pretty>kept</pretty> <pre-x>kept too</pre-x>   end",
         "<pre>never closed, kept",
+    ]
+
+
+def test_search_holds_maths_as_plain_text_and_inline_code_as_written(tmp_path: Path) -> None:
+    index = tmp_path / "search.json"
+    texts = [
+        "<p>try \\(n\\) waits \\(\\min(c, 2^n)\\) s</p>",
+        "<p>at most</p> \\[ b +\\, r t \\] <p>about \\(1.25 \\times 10^{8}\\)</p>",
+        "<p>write <code>\\(b\\)</code> for \\(b\\), or \\(x never closed</p>",
+    ]
+    index.write_text(json.dumps({"items": [{"text": text} for text in texts]}), encoding="utf-8")
+    _clean_search(index)
+    assert [item["text"] for item in json.loads(index.read_text(encoding="utf-8"))["items"]] == [
+        "<p>try n waits min(c, 2^n) s</p>",
+        "<p>at most</p> b + r t <p>about 1.25 times 10^8</p>",
+        "<p>write <code>\\(b\\)</code> for b, or \\(x never closed</p>",
     ]
 
 

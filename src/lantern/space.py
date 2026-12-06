@@ -503,12 +503,15 @@ def load_yaml(text: str) -> object:
 
     Raises:
         yaml.YAMLError: When it isn't valid YAML, an impossible date (``2024-13-45``) included,
-            which PyYAML reports as a ValueError.
+            which PyYAML reports as a ValueError, or when it is nested past Python's stack, which
+            PyYAML reports as a RecursionError.
     """
     try:
         return yaml.safe_load(text)
     except ValueError as error:
         raise yaml.YAMLError(str(error)) from error
+    except RecursionError as error:
+        raise yaml.YAMLError("it is nested too deeply") from error
 
 
 def yaml_problem(error: yaml.YAMLError) -> str:

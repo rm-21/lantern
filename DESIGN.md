@@ -170,7 +170,8 @@ Lantern-Source: <project commit sha, or "uncommitted">
   guide).
 - **Project pages:** a project without an `index.md` gets one made for it (title, summary, page list).
 - **Search** covers every note's title, summary, tags, headings and text, plus the guide and the project
-  pages Lantern makes. Not code, islands, charts, threads, the home page, the tags page or the gallery. Results show the project.
+  pages Lantern makes, with maths as plain text (`\(\min(c, 2^n)\)` is found as `min(c, 2^n)`). Not code,
+  islands, charts, threads, the home page, the tags page or the gallery. Results show the project.
 - **Tags:** one tags page, made by Lantern, and chips on each page.
 - **Dates:** a page's "last update" is the newest commit that touched its file. Dates are stored in UTC and
   shown in your local time.
@@ -331,9 +332,9 @@ otherwise fetch its own. `lantern.js` typesets maths with KaTeX itself. Mermaid'
 (`maxTextSize`, 50,000 characters) stays on. `lantern.js` is a module in the head, so it runs once the page
 is parsed and before any island's own module script.
 
-The kit provides colours as tokens, spacing and type, components and a small JS API. Light and dark follow
-the system setting and the site's toggle. Its parts are keyboard-reachable with visible focus and AA
-contrast; islands carry their `data-title` as their accessible name.
+The kit provides colours as tokens (its CSS writes a colour nowhere else, which a test checks), spacing
+and type, components and a small JS API. Light and dark follow the system setting and the site's toggle.
+Its parts are keyboard-reachable with visible focus and AA contrast; islands carry their `data-title` as their accessible name.
 
 - `kit/manifest.json` is the kit's contract: version, components, data-block schemas, allowed tags and
   classes, API names. The checker reads it. When a kit change breaks old notes, the checker names each one.
@@ -431,7 +432,9 @@ the theme's.
   project open on its pages on one continuous line with the current page marked on it.
   The home page lists projects and recent updates as flat rows under mono labels. Below desktop width the
   drawer lists the projects, and on a phone code, tables, charts and diagrams stay inside the text's edges.
-- **Motion:** the logo's flame flickers while it burns, content rises in (the title, then the summary,
+- **Motion:** the logo's lit flame flickers in bursts of about two seconds (as the page opens, every 15 to
+  20 s, when the logo is hovered and when it lights again) and stands still between them, so the browser draws
+  no frames while nothing moves; content rises in (the title, then the summary,
   then the rest), a linked heading glows once, foldable sections slide open (in the drawer, a project's
   list folds on the curve its chevron turns on), the panel slides in and out (on a phone the buttons
   fade in at the top while it is open, and at the bottom once it closes), and charts grow in when first drawn (not again when
@@ -499,8 +502,9 @@ Times show as "3 days ago", with the date on hover.
 On a note page a toolbar holds **Discuss** (shown while a passage of the note is selected, at most 500
 characters) and **Threads (n)**, the open threads. Passages with threads are highlighted (closed ones
 underlined), and are reached by click, tap or keyboard. The panel is a side drawer, a sheet over the bottom
-of the page at phone width. Offline is known from the browser's `offline` event, or from a send that can't
-reach the site: `navigator.onLine` is false wherever the browser sees no network interface.
+of the page at phone width. Below desktop width the toolbar sits at the bottom left, clear of the theme's
+page-contents button at the bottom right. Offline is known from the browser's `offline` event, or from a
+send that can't reach the site: `navigator.onLine` is false wherever the browser sees no network interface.
 
 **Anchoring** (the W3C "text quote" idea): `quote`, `prefix` and `suffix` are taken from the **rendered** text,
 Unicode-normalised (NFC) with whitespace collapsed, and stop at the edges of their block (prefix and suffix
