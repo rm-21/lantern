@@ -3,20 +3,13 @@
 import json
 import os
 import signal
-import socket
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-from helpers import note, project_file, push_from_elsewhere
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+from helpers import free_port, note, project_file, push_from_elsewhere
 
 
 def test_serve_builds_the_site_and_stops_on_sigterm(tmp_path: Path, remote: Path) -> None:

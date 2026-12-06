@@ -189,7 +189,7 @@ def test_data_blocks(run: Run) -> None:
         "```lantern-chart\ntype: [\n```\n\n"
         "```lantern-chart\ntype: scatter\nfile: assets/d.csv\n```\n"
     )
-    found = run({"orbit/a.md": note(body), "orbit/assets/d.csv": "a,b\n"})
+    found = run({"orbit/a.md": note(body), "orbit/assets/d.csv": "a,b\n1,2\n"})
     assert [
         (finding.line, finding.message.removeprefix("lantern-chart: ")) for finding in found
     ] == [  # sorted by message
@@ -200,6 +200,25 @@ def test_data_blocks(run: Run) -> None:
         (17, "give exactly one of 'data' or 'file'"),
         (24, "file assets/gone.csv must be a .csv or .json file in this project's assets/ folder"),
         (29, "this lantern-chart block isn't valid YAML: expected the node content, but found '<stream end>' (line 1)"),
+    ]
+
+
+def test_chart_data_is_read_and_its_problems_reported(run: Run) -> None:
+    body = (
+        "```lantern-chart\ntype: line\ndata: [[1, 2], [2]]\n```\n\n"
+        "```lantern-chart\ntype: bar\nfile: assets/d.csv\n```\n\n"
+        "```lantern-chart\ntype: line\nfile: assets/ok.json\nx: {label: Day, unit: s}\n```\n"
+    )
+    found = run({"orbit/a.md": note(body), "orbit/assets/d.csv": "a,b\n1,x\n", "orbit/assets/ok.json": "[[1, 2]]"})
+    assert [(finding.line, finding.rule, finding.message, finding.fix) for finding in found] == [
+        (6, "data-block", "lantern-chart: data: row 2 doesn't have 2 values like the first", "make them match"),
+        (
+            11,
+            "data-block",
+            "lantern-chart: d.csv: row 1 has 'x' where a number belongs",
+            "write a number, or leave it empty for a gap",
+        ),
+        (16, "data-block", "lantern-chart: 'x' has an unknown field 'unit'", "give only label"),
     ]
 
 

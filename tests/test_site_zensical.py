@@ -68,6 +68,8 @@ GUIDE_STEP = note("A step.\n", note_id="F000000002", title="Step")
 LOOSE_END = note("The end.\n", note_id="F000000003", title="End")
 MOON_X = note("Back to [a](../orbit/a.md).\n", note_id="D000000001", title="X")
 
+NOTE_PATH = PurePosixPath("orbit/n.md")
+
 
 @pytest.fixture(scope="module")
 def site(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -101,7 +103,7 @@ def test_note_pages_follow_the_page_contract(site: Path) -> None:
     assert '<div data-lantern-note="orbit/A000000001" data-lantern-page="orbit/a">' in page
     assert "<h1>Merge &lt;b&gt;sort&lt;/b&gt;</h1>" in page
     assert '<p class="lt-summary">How parts &amp; pieces merge.</p>' in page
-    assert '<time datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>' in page
+    assert '<time class="lt-date" datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>' in page
     assert not any("data-lantern-note" in html(site, url) for url in ("/", "/orbit/", "/tags/"))
 
 
@@ -150,7 +152,7 @@ def test_search_covers_prose_and_tags_but_not_code_or_islands(site: Path) -> Non
 
 def test_pages_lantern_makes(site: Path) -> None:
     home = html(site, "/")
-    stamp = '<time datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>'
+    stamp = '<time class="lt-date" datetime="2026-12-01T00:00:00+00:00">2026-12-01</time>'
     assert f'<a href="orbit/">Orbit &lt;i&gt;</a>: Orbit &lt;i&gt; notes. (5 pages, last update {stamp})' in home
     assert f'<a href="moon/x/">X</a> in Moon, {stamp}' in home
     assert "<title>Home - Lantern</title>" in home
@@ -195,6 +197,7 @@ def test_empty_space_renders_a_home_page(tmp_path: Path) -> None:
     root = write(tmp_path / "space", {".lantern/meta.yaml": "format: 1\n"})
     site = render(build_model(root, {}), tmp_path / "build", island_class=ISLAND_CLASS)
     assert "Nothing is published yet" in html(site, "/")
+    assert '<a href="lantern/gallery/">gallery</a>' in html(site, "/")
 
 
 def test_only_real_details_and_island_openers_are_marked() -> None:
@@ -203,7 +206,7 @@ def test_only_real_details_and_island_openers_are_marked() -> None:
         '```html\n<details>\n<div class="lt-island">\n```\n\n'
         '<div class="lt-island" id="i" data-title="I">\n<div>inner</div>\n</div>\n'
     )
-    marked = _prepare_body(body, ISLAND_CLASS).splitlines()
+    marked = _prepare_body(body, ISLAND_CLASS, NOTE_PATH, Path()).splitlines()
     assert marked[0] == "`<details>` in code"
     assert marked[2] == "<details markdown>"
     assert marked[10:12] == ["<details>", '<div class="lt-island">']
@@ -213,7 +216,7 @@ def test_only_real_details_and_island_openers_are_marked() -> None:
 def test_unclosed_details_and_islands_are_still_marked() -> None:
     # The checker refuses both; marking them anyway keeps the renderer from depending on it.
     body = '<details>\n<summary>S</summary>\n\n<div class="lt-island" id="i" data-title="I">\n<p>x</p>\n'
-    assert _prepare_body(body, ISLAND_CLASS).splitlines()[0::3] == [
+    assert _prepare_body(body, ISLAND_CLASS, NOTE_PATH, Path()).splitlines()[0::3] == [
         "<details markdown>",
         '<div data-search-exclude class="lt-island" id="i" data-title="I">',
     ]
@@ -236,9 +239,9 @@ def test_search_loses_code_blocks_only(tmp_path: Path) -> None:
 
 
 def test_every_details_on_a_line_is_marked_once() -> None:
-    assert _prepare_body("<details><summary>a</summary></details> <DETAILS open>\n", ISLAND_CLASS) == (
-        "<details markdown><summary>a</summary></details> <details markdown open>\n"
-    )
+    assert _prepare_body(
+        "<details><summary>a</summary></details> <DETAILS open>\n", ISLAND_CLASS, NOTE_PATH, Path()
+    ) == ("<details markdown><summary>a</summary></details> <details markdown open>\n")
 
 
 def test_unusual_titles_make_valid_config(tmp_path: Path) -> None:
@@ -271,3 +274,54 @@ def test_a_build_that_runs_too_long_is_stopped(tmp_path: Path, monkeypatch: pyte
     root = write(tmp_path / "space", {})
     with pytest.raises(RenderError, match=r"zensical build took over 7 s and was stopped"):
         render(build_model(root, {}), tmp_path / "build", island_class=ISLAND_CLASS, timeout=7)
+
+
+def test_a_chart_block_becomes_its_figure_with_its_data_file_inlined(tmp_path: Path) -> None:
+    write(tmp_path, {"orbit/assets/d.csv": "hour,calls\n</script>,3\n"})
+    body = "Before.\n\n  ```lantern-chart\n  type: bar\n  title: A <b>\n  file: assets/d.csv\n  ```\n\nAfter.\n"
+    lines = _prepare_body(body, ISLAND_CLASS, NOTE_PATH, tmp_path).splitlines()
+    assert (lines[0], lines[-1]) == ("Before.", "After.")
+    figure = lines[2]
+    assert figure.startswith('  <figure class="lt-chart" data-search-exclude><figcaption>A &lt;b&gt;</figcaption>')
+    data = re.search(r'<script type="application/json">(.*?)</script>', figure)
+    assert data is not None
+    assert "<" not in data[1]  # nothing in the data can end its script element
+    assert json.loads(data[1])["x"] == ["</script>"]
+    assert "<th>&lt;/script&gt;</th><td>3</td>" in figure
+    assert len(lines) == 5
+
+
+@pytest.mark.parametrize(
+    ("block", "problem"),
+    [
+        ("type: line\ndata: [[1]]", "data: a row has fewer than two values: give"),
+        ("- 1", "the block must be a mapping of fields"),
+        ("type: line\nfile: ../../x.csv", "../../x.csv is outside the space"),
+        ("type: line\nfile: assets/missing.csv", "assets/missing.csv can't be read as text"),
+        ("type: line\nfile: assets/latin.csv", "assets/latin.csv can't be read as text"),
+    ],
+)
+def test_a_bad_chart_fails_the_render_naming_the_note(tmp_path: Path, block: str, problem: str) -> None:
+    (tmp_path / "orbit" / "assets").mkdir(parents=True)
+    (tmp_path / "orbit" / "assets" / "latin.csv").write_bytes("x,y\ncafé,1\n".encode("latin-1"))
+    body = f"```lantern-chart\n{block}\n```\n"
+    with pytest.raises(ValueError, match=rf"^orbit/n\.md, line 1: {re.escape(problem)}"):
+        _prepare_body(body, ISLAND_CLASS, NOTE_PATH, tmp_path)
+
+
+def test_an_unclosed_chart_block_is_left_as_written() -> None:
+    body = "```lantern-chart\ntype: line\ndata: [[1]]\n"
+    assert _prepare_body(body, ISLAND_CLASS, NOTE_PATH, Path()) == body
+
+
+def test_the_site_carries_the_kit_and_its_gallery(site: Path) -> None:
+    kit = site / "lantern" / "kit"
+    assert {path.name for path in kit.iterdir()} == {"lantern.css", "lantern.js", "threads.js", "vendor"}
+    assert (kit / "vendor" / "mermaid" / "mermaid.min.js").is_file()
+    assert '<a href="lantern/gallery/">gallery</a>' in html(site, "/")
+    gallery = html(site, "/lantern/gallery/")
+    assert '<pre class="mermaid"><code>' in gallery
+    assert gallery.count('<figure class="lt-chart"') == 4
+    assert 'src="../kit/vendor/mermaid/mermaid.min.js"' in gallery
+    assert 'type="module" src="../../lantern/kit/lantern.js"' in html(site, "/orbit/a/")
+    assert "lantern/gallery" not in json.dumps(json.loads((site / "search.json").read_text())["items"])

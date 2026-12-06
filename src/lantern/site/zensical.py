@@ -10,10 +10,14 @@ predicts. The renderer adds only what it can't:
 - ``markdown`` on ``<details>``, so the Markdown inside a foldable section is rendered;
 - ``data-search-exclude`` on islands, and code removed from the search index, so search covers
   the prose only;
-- the pages Lantern makes: the home page and the tags page, both left out of search, and project
-  pages for projects without an ``index.md``;
-- theme overrides (``theme/``): the page contract's wrapper, the last-update date, and tag chips
-  linking to the tags page.
+- the pages Lantern makes: the home page, the tags page and the gallery, all left out of search, and
+  project pages for projects without an ``index.md``;
+- theme overrides (``theme/``): the page contract's wrapper, the last-update date, tag chips
+  linking to the tags page, and the kit: ``lantern.css`` and ``lantern.js`` on every page, and the
+  vendored Mermaid, KaTeX and Chart.js only on the pages that use them;
+- the kit's files under ``/lantern/kit/``;
+- each ``lantern-chart`` block as the chart's element, its data (from the block or its data file)
+  inlined as JSON for ``lantern.js`` to draw, with a table of it for readers without scripts.
 
 Zensical puts titles into its HTML without escaping them (§14), so every title the renderer hands
 it, in front matter or the menu, is HTML-escaped first, as is all text from notes in the pages
@@ -35,7 +39,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from lantern import notes_md, space
+from lantern import chart, notes_md, space
 from lantern.site.model import Page, Project, Section, SiteModel
 
 SITE_NAME = "Lantern"
@@ -47,6 +51,12 @@ DOCS_DIR = "docs"
 OVERRIDES_DIR = "overrides"
 SITE_DIR = "site"
 SEARCH_INDEX = "search.json"
+KIT_DIR = PurePosixPath(space.LANTERN_DIR, "kit")
+"""Where the kit's files are served from, under the site's own folder."""
+KIT_SOURCES = frozenset({"manifest.json", "gallery.md"})
+"""The kit's files that the site doesn't serve: the checker's contract and the gallery's source. It serves the rest."""
+GALLERY_PAGE = PurePosixPath(space.LANTERN_DIR, "gallery", space.INDEX_NAME)
+GALLERY_TITLE = "Gallery"
 
 # Markdown extensions, in Zensical's TOML. The list replaces Zensical's defaults (§14); Zensical
 # adds ``tables`` itself, and ``toc`` whether listed or not.
@@ -58,7 +68,9 @@ md_in_html = {}
 toc.permalink = true
 pymdownx.arithmatex.generic = true
 pymdownx.highlight = {}
-pymdownx.superfences = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
 pymdownx.quotes.callouts = true
 """
 
@@ -88,8 +100,9 @@ toggle.icon = "lucide/moon"
 toggle.name = "Switch to system preference"
 """
 
-# Front matter keeping a page out of search: the home and tags pages only repeat note titles. The
-# project pages Lantern makes stay searchable, so a search for a project finds it.
+# Front matter keeping a page out of search: the home and tags pages only repeat note titles, and the
+# gallery is the kit's test page, not a note. The project pages Lantern makes stay searchable, so a
+# search for a project finds it.
 _NOT_SEARCHED = {"exclude": True}
 
 _DETAILS = re.compile(r"<details(?![\w-])", re.IGNORECASE)
@@ -120,19 +133,35 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
 
     Raises:
         RenderError: When ``zensical build`` fails, warns or runs out of time.
+        ValueError: When a chart block can't be read (``lantern check`` reports it first), naming
+            the note and line.
     """
     docs = out / DOCS_DIR
     docs.mkdir(parents=True)
-    _copy_theme(resources.files("lantern.site") / "theme", out / OVERRIDES_DIR)
+    _copy_tree(resources.files("lantern.site") / "theme", out / OVERRIDES_DIR)
+    kit = resources.files("lantern") / "kit"
+    for entry in kit.iterdir():
+        if entry.name in KIT_SOURCES:
+            continue
+        if entry.is_dir():
+            _copy_tree(entry, docs / KIT_DIR / entry.name)
+        else:
+            _write_bytes(docs / KIT_DIR / entry.name, entry.read_bytes())
     _write(docs / HOME_PAGE, _home_page(model))
     _write(docs / TAGS_PAGE, _tags_page(model))
+    gallery = (kit / "gallery.md").read_text(encoding="utf-8")
+    _write(
+        docs / GALLERY_PAGE,
+        _front_matter(GALLERY_TITLE, search=_NOT_SEARCHED)
+        + _prepare_body(gallery, island_class, GALLERY_PAGE, model.root),
+    )
     for project in model.projects:
         for path in project.files:
             target = docs / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(model.root / path, target)
         for page in project.pages:
-            _write(docs / page.path, _note_page(page, island_class))
+            _write(docs / page.path, _note_page(page, island_class, model.root))
         if project.menu.index is None:
             _write(docs / project.index_path, _project_page(project))
     (out / "zensical.toml").write_text(_config(model), encoding="utf-8")
@@ -157,11 +186,11 @@ def render(model: SiteModel, out: Path, *, island_class: str, timeout: float | N
     return site
 
 
-def _copy_theme(source: Traversable, target: Path) -> None:
+def _copy_tree(source: Traversable, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
         if entry.is_dir():
-            _copy_theme(entry, target / entry.name)
+            _copy_tree(entry, target / entry.name)
         else:
             (target / entry.name).write_bytes(entry.read_bytes())
 
@@ -169,6 +198,11 @@ def _copy_theme(source: Traversable, target: Path) -> None:
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
 
 
 def _front_matter(title: str, **fields: object) -> str:
@@ -180,7 +214,7 @@ def _front_matter(title: str, **fields: object) -> str:
 # ── note pages ───────────────────────────────────────────────────────────────
 
 
-def _note_page(page: Page, island_class: str) -> str:
+def _note_page(page: Page, island_class: str, root: Path) -> str:
     front = _front_matter(
         page.meta.title,
         tags=list(page.tags),
@@ -189,18 +223,78 @@ def _note_page(page: Page, island_class: str) -> str:
         lantern_updated=page.updated.isoformat(),
     )
     summary = f'<p class="lt-summary">{html.escape(page.meta.summary)}</p>\n\n'
-    return front + summary + _prepare_body(page.body, island_class)
+    return front + summary + _prepare_body(page.body, island_class, page.path, root)
 
 
-def _prepare_body(body: str, island_class: str) -> str:
-    """Mark a body's foldable sections for Markdown and its islands for leaving out of search."""
+def _prepare_body(body: str, island_class: str, path: PurePosixPath, root: Path) -> str:
+    """Mark a body's foldable sections for Markdown and its islands for leaving out of search; draw its charts.
+
+    Args:
+        body: The note's Markdown, front matter removed.
+        island_class: The class marking an island.
+        path: The note's file in the space, which a chart's data file is relative to.
+        root: The space's folder, holding the data files.
+    """
     lines = space.lines(body)
     document = notes_md.scan(body, 1, island_class=island_class)
     for line in {tag.line for tag in document.tags if tag.name == "details" and not tag.closing}:
         lines[line - 1] = _DETAILS.sub("<details markdown", lines[line - 1])
     for island in document.islands:
         lines[island.line - 1] = _DIV.sub("<div data-search-exclude", lines[island.line - 1], count=1)
+    for fence in reversed(document.fences):  # from the end, so earlier line numbers stay right
+        if fence.lang == chart.BLOCK and fence.closed:
+            first = fence.line - 1
+            indent = lines[first][: len(lines[first]) - len(lines[first].lstrip())]
+            lines[first : first + len(fence.content) + 2] = [indent + _chart_html(fence, path, root)]
     return "".join(f"{line}\n" for line in lines)
+
+
+def _chart_html(fence: notes_md.Fence, path: PurePosixPath, root: Path) -> str:
+    """A chart block as one line of HTML: the figure ``lantern.js`` draws in, its data, and a table of it."""
+    try:
+        drawn = chart.read_block("\n".join(fence.content), path, lambda target: _read_text(root / target))
+    except chart.ChartError as problem:
+        raise ValueError(f"{path}, line {fence.line}: {problem}") from None
+    data = json.dumps(drawn.document(), ensure_ascii=False)
+    for char, escape in (("&", "\\u0026"), ("<", "\\u003c"), (">", "\\u003e")):
+        data = data.replace(char, escape)  # nothing in it can end the script element
+    title = f"<figcaption>{html.escape(drawn.title)}</figcaption>" if drawn.title else ""
+    return (
+        f'<figure class="lt-chart" data-search-exclude>{title}'
+        f'<script type="application/json">{data}</script>'
+        f"<noscript>{_chart_table(drawn)}</noscript></figure>"
+    )
+
+
+def _read_text(file: Path) -> str | None:
+    """A data file's text, or None when it is missing or isn't UTF-8."""
+    try:
+        return file.read_text(encoding="utf-8")
+    except OSError, UnicodeDecodeError:
+        return None
+
+
+def _chart_table(drawn: chart.Chart) -> str:
+    """The chart's data as a table, for readers without scripts."""
+    head = "".join(
+        f"<th>{html.escape(name)}</th>" for name in [drawn.x_label or "x", *(series.name for series in drawn.series)]
+    )
+    rows = []
+    for index, x in enumerate(drawn.x):
+        cells = [f"<th>{html.escape(_number_text(x))}</th>"]
+        cells += [
+            f"<td>{'' if (value := series.values[index]) is None else _number_text(value)}</td>"
+            for series in drawn.series
+        ]
+        rows.append(f"<tr>{''.join(cells)}</tr>")
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+
+
+def _number_text(value: str | float) -> str:
+    """A value as the table shows it: whole numbers without a decimal point."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 def _drop_code_from_search(index_file: Path) -> None:
@@ -221,15 +315,17 @@ def _link(page_url: str, target_url: str, text: str) -> str:
 
 
 def _date(when: datetime) -> str:
-    return f'<time datetime="{when.isoformat()}">{when.date().isoformat()}</time>'
+    """A date as the page first shows it, in UTC; ``lantern.js`` shows it in the reader's time zone."""
+    return f'<time class="lt-date" datetime="{when.isoformat()}">{when.date().isoformat()}</time>'
 
 
 def _home_page(model: SiteModel) -> str:
     here = space.url_of(HOME_PAGE)
     parts = [_front_matter(HOME_TITLE, search=_NOT_SEARCHED)]
+    gallery = f"<p>Everything a note can hold, drawn: the {_link(here, space.url_of(GALLERY_PAGE), 'gallery')}.</p>\n"
     if not model.projects:
         parts.append("<p>Nothing is published yet. Publish a project with <code>lantern publish</code>.</p>\n")
-        return "".join(parts)
+        return "".join([*parts, gallery])
     parts.append('<h2 id="projects">Projects</h2>\n<ul class="lt-projects">\n')
     for project in model.projects:
         count = len(project.pages)
@@ -245,7 +341,7 @@ def _home_page(model: SiteModel) -> str:
             link = _link(here, page.url, page.meta.title)
             parts.append(f"<li>{link} in {html.escape(titles[page.project])}, {_date(page.updated)}</li>\n")
         parts.append("</ul>\n")
-    return "".join(parts)
+    return "".join([*parts, gallery])
 
 
 def _project_page(project: Project) -> str:
@@ -317,5 +413,6 @@ def _config(model: SiteModel) -> str:
         "nav = [\n" + "".join(f"  {entry},\n" for entry in nav) + "]\n"
         "\n[project.extra]\n"
         f"lantern_tags = {_toml_string(space.url_of(TAGS_PAGE).lstrip('/'))}\n"
+        f'lantern_kit = "{KIT_DIR}/"\n'
     )
     return f"{project}\n{_THEME}\n{_EXTENSIONS}"

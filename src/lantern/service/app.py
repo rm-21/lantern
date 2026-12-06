@@ -233,7 +233,7 @@ class _Handler(BaseHTTPRequestHandler):
         retry_at = None
         try:
             if api is None:
-                raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "threads are unavailable: this service has no forge")
+                raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "this service has no forge")
             document = call(api)
         except _ApiError as problem:
             code, message = problem.code, str(problem)

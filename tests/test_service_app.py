@@ -3,7 +3,6 @@
 import http.client
 import json
 import socket
-import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, fields
 from datetime import timedelta
@@ -18,6 +17,7 @@ from helpers import (
     good_space,
     head_of,
     push_from_elsewhere,
+    serve_app,
     service_builder,
     write,
 )
@@ -105,14 +105,8 @@ class Client:
 def running(tmp_path: Path, remote: Path, *, with_threads: bool, origin: str | None = ORIGIN) -> Iterator[Client]:
     clock = Clock()
     builder = service_builder(tmp_path, str(remote), fake_render, clock)
-    forge = FakeForge(clock)
-    api = threads.Threads(forge, builder.served, clock) if with_threads else None
-    server = app.make_server(builder, "127.0.0.1", 0, api=api, origin=origin)
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
-    yield Client(server.server_address[1], builder, clock, forge)
-    server.shutdown()
-    server.server_close()
+    for port, forge in serve_app(builder, clock, with_threads=with_threads, origin=origin):
+        yield Client(port, builder, clock, forge)
 
 
 @pytest.fixture
@@ -384,7 +378,7 @@ def test_without_a_forge_threads_are_unavailable(client: Client, remote: Path, t
     built(client, remote, tmp_path)
     for response in [client.get(f"/api/threads?note={NOTE}"), client.post("/api/threads", NEW)]:
         assert response.status == 503
-        assert client.json(response) == {"error": "threads are unavailable: this service has no forge"}
+        assert client.json(response) == {"error": "this service has no forge"}
 
 
 def test_a_new_thread_comes_back_with_its_message_as_html(api: Client, remote: Path) -> None:

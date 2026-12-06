@@ -27,6 +27,8 @@ packages = ["src/lantern"]
 
 [dependency-groups]
 dev = [
+    "axe-playwright-python>=0.1.10",
+    "playwright>=1.65.3",
     "pytest>=9.2",
     "ruff>=0.17.5",
     "ty==0.0.104",

@@ -1,0 +1,392 @@
+/* lantern.css: the kit's tokens and components (DESIGN.md §7). Plain CSS, no build step.
+
+   Colours are tokens, set for the theme's light scheme and its dark one (slate); islands, charts
+   and the thread panel use only these. Every pair of text and background colours here meets
+   WCAG AA. The series colours stay #rrggbb: charts add an alpha to them for filled areas. */
+
+:root,
+[data-md-color-scheme="default"] {
+  --lt-text: var(--md-default-fg-color, #1f2328);
+  --lt-muted: #57606a;
+  --lt-background: var(--md-default-bg-color, #ffffff);
+  --lt-surface: #f6f8fa;
+  --lt-border: #d0d7de;
+  --lt-grid: #e5e7eb;
+  --lt-accent: #1f5bd1;
+  --lt-on-accent: #ffffff;
+  --lt-mark: #fde68a;
+  --lt-mark-active: #fbbf24;
+  --lt-warning-background: #fef3c7;
+  --lt-warning-text: #713f12;
+  --lt-error-text: #b42318;
+  --lt-series-1: #1f5bd1;
+  --lt-series-2: #c2410c;
+  --lt-series-3: #15803d;
+  --lt-series-4: #a21caf;
+  --lt-series-5: #0e7490;
+  --lt-series-6: #a16207;
+
+  --lt-space-1: 0.25rem;
+  --lt-space-2: 0.5rem;
+  --lt-space-3: 0.75rem;
+  --lt-space-4: 1rem;
+  --lt-space-6: 1.5rem;
+  --lt-radius: 0.375rem;
+  --lt-font-small: 0.8rem;
+  --lt-focus: 2px solid var(--lt-accent);
+  --lt-panel-width: min(26rem, 100vw);
+}
+
+[data-md-color-scheme="slate"] {
+  --lt-text: var(--md-default-fg-color, #e6edf3);
+  --lt-muted: #a8b3c1;
+  --lt-background: var(--md-default-bg-color, #1e2129);
+  --lt-surface: #272b35;
+  --lt-border: #444c5a;
+  --lt-grid: #363c48;
+  --lt-accent: #8ab4ff;
+  --lt-on-accent: #0d1117;
+  --lt-mark: #5c3d06;
+  --lt-mark-active: #704c0c;
+  --lt-warning-background: #4a3509;
+  --lt-warning-text: #fde68a;
+  --lt-error-text: #ffa198;
+  --lt-series-1: #8ab4ff;
+  --lt-series-2: #fb923c;
+  --lt-series-3: #4ade80;
+  --lt-series-4: #e879f9;
+  --lt-series-5: #22d3ee;
+  --lt-series-6: #facc15;
+}
+
+/* ── page parts the renderer adds ─────────────────────────────────────────── */
+
+.lt-summary {
+  color: var(--lt-muted);
+  font-size: 1.05em;
+}
+
+.lt-updated {
+  color: var(--lt-muted);
+  font-size: var(--lt-font-small);
+  margin-top: var(--lt-space-6);
+}
+
+/* ── islands ──────────────────────────────────────────────────────────────── */
+
+.lt-island {
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius);
+  padding: var(--lt-space-3);
+  margin: var(--lt-space-4) 0;
+  background: var(--lt-surface);
+  color: var(--lt-text);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.lt-canvas {
+  display: block;
+  width: 100%;
+  height: 16rem;
+  touch-action: pan-y;
+}
+
+.lt-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lt-space-2) var(--lt-space-4);
+  margin-top: var(--lt-space-2);
+}
+
+.lt-slider {
+  display: flex;
+  align-items: center;
+  gap: var(--lt-space-2);
+  font-size: var(--lt-font-small);
+  min-width: 12rem;
+  flex: 1 1 12rem;
+}
+
+.lt-slider input {
+  flex: 1;
+  accent-color: var(--lt-accent);
+  min-height: 1.75rem; /* a finger can hit it */
+}
+
+.lt-slider output {
+  min-width: 2.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-island :focus-visible,
+.lt-panel :focus-visible,
+.lt-toolbar :focus-visible,
+.lt-mark:focus-visible {
+  outline: var(--lt-focus);
+  outline-offset: 2px;
+}
+
+/* ── charts ───────────────────────────────────────────────────────────────── */
+
+/* .md-typeset outweighs the theme's own figure rule, which shrinks a figure to fit its content. */
+.md-typeset .lt-chart,
+.lt-chart {
+  width: 100%;
+  margin: var(--lt-space-4) 0;
+}
+
+.lt-chart figcaption {
+  font-weight: 600;
+  margin-bottom: var(--lt-space-2);
+}
+
+.lt-chart-box {
+  position: relative;
+  height: 18rem;
+  width: 100%;
+}
+
+/* ── the thread panel (DESIGN.md §8.2) ────────────────────────────────────── */
+
+.lt-mark {
+  background: var(--lt-mark);
+  color: inherit;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.lt-mark.lt-closed {
+  background: none;
+  text-decoration: underline dotted var(--lt-muted);
+}
+
+.lt-mark.lt-active {
+  background: var(--lt-mark-active);
+  outline: 2px solid var(--lt-accent);
+}
+
+.lt-toolbar {
+  position: fixed;
+  right: var(--lt-space-4);
+  bottom: var(--lt-space-4);
+  z-index: 5;
+  display: flex;
+  gap: var(--lt-space-2);
+}
+
+/* With the panel open, the toolbar moves clear of it, so Discuss stays in reach. */
+body:has(.lt-panel:not([hidden])) .lt-toolbar {
+  right: calc(var(--lt-panel-width) + var(--lt-space-4));
+}
+
+.lt-button {
+  font: inherit;
+  font-size: var(--lt-font-small);
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius);
+  padding: var(--lt-space-2) var(--lt-space-3);
+  background: var(--lt-background);
+  color: var(--lt-text);
+  cursor: pointer;
+  min-height: 2.25rem;
+}
+
+.lt-button.lt-primary {
+  background: var(--lt-accent);
+  border-color: var(--lt-accent);
+  color: var(--lt-on-accent);
+}
+
+.lt-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.lt-toolbar .lt-button {
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+}
+
+.lt-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  width: var(--lt-panel-width);
+  display: flex;
+  flex-direction: column;
+  background: var(--lt-background);
+  color: var(--lt-text);
+  border-left: 1px solid var(--lt-border);
+  box-shadow: -2px 0 12px rgb(0 0 0 / 20%);
+  font-size: 0.75rem;
+}
+
+.lt-panel[hidden] {
+  display: none;
+}
+
+.lt-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--lt-space-2);
+  padding: var(--lt-space-3) var(--lt-space-4);
+  border-bottom: 1px solid var(--lt-border);
+}
+
+.lt-panel-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.lt-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--lt-space-3) var(--lt-space-4);
+}
+
+.lt-panel blockquote {
+  margin: 0 0 var(--lt-space-3);
+  padding: var(--lt-space-2) var(--lt-space-3);
+  border-left: 3px solid var(--lt-accent);
+  background: var(--lt-surface);
+  color: var(--lt-text);
+}
+
+.lt-panel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 6rem;
+  font: inherit;
+  padding: var(--lt-space-2);
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius);
+  background: var(--lt-background);
+  color: var(--lt-text);
+}
+
+.lt-panel label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: var(--lt-space-1);
+}
+
+.lt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lt-space-2);
+  margin-top: var(--lt-space-2);
+}
+
+.lt-notice {
+  padding: var(--lt-space-2) var(--lt-space-3);
+  border-radius: var(--lt-radius);
+  background: var(--lt-warning-background);
+  color: var(--lt-warning-text);
+  margin-bottom: var(--lt-space-3);
+}
+
+.lt-error {
+  color: var(--lt-error-text);
+  margin: var(--lt-space-2) 0 0;
+}
+
+.lt-muted {
+  color: var(--lt-muted);
+}
+
+.lt-threads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lt-threads li {
+  margin: 0 0 var(--lt-space-2);
+}
+
+.lt-thread-link {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: var(--lt-surface);
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius);
+  padding: var(--lt-space-2) var(--lt-space-3);
+  cursor: pointer;
+}
+
+.lt-thread-link .lt-quote {
+  display: block;
+  font-style: italic;
+  margin-bottom: var(--lt-space-1);
+}
+
+.lt-panel h3 {
+  font-size: 0.8rem;
+  margin: var(--lt-space-4) 0 var(--lt-space-2);
+}
+
+.lt-message {
+  border-top: 1px solid var(--lt-border);
+  padding: var(--lt-space-2) 0;
+}
+
+.lt-message-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--lt-muted);
+  margin-bottom: var(--lt-space-1);
+}
+
+.lt-message-head strong {
+  color: var(--lt-text);
+}
+
+.lt-message-body > :first-child {
+  margin-top: 0;
+}
+
+.lt-message-body > :last-child {
+  margin-bottom: 0;
+}
+
+.lt-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Phone width: the panel is a sheet over the bottom of the page. */
+@media (max-width: 40em) {
+  .lt-panel {
+    top: auto;
+    left: 0;
+    width: 100vw;
+    max-height: 75vh;
+    border-left: 0;
+    border-top: 1px solid var(--lt-border);
+    box-shadow: 0 -2px 12px rgb(0 0 0 / 20%);
+  }
+
+  .lt-toolbar {
+    right: var(--lt-space-2);
+    bottom: var(--lt-space-2);
+  }
+
+  /* The sheet covers the bottom of the screen, so the toolbar moves to the top. */
+  body:has(.lt-panel:not([hidden])) .lt-toolbar {
+    right: var(--lt-space-2); /* outweighs the wide-screen rule above, which this one matches too */
+    top: var(--lt-space-2);
+    bottom: auto;
+  }
+}

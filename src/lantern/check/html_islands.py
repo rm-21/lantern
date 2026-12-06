@@ -2,8 +2,8 @@
 
 HTML is allowed only inside islands (``<details>`` and ``<summary>`` anywhere), with the manifest's
 tags, attributes and classes. Scripts are modules inside islands; ``check.script`` checks their
-code. Data blocks parse and match their schema. This is a lint against mistakes; what
-contains a hostile island is the page's CSP (DESIGN.md §10.3).
+code. Data blocks parse and match their schema, and a chart's data reads as a chart. This is a
+lint against mistakes; what contains a hostile island is the page's CSP (DESIGN.md §10.3).
 """
 
 import re
@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 
 import yaml
 
-from lantern import space
+from lantern import chart, space
 from lantern.check.context import Context, Note
 from lantern.check.findings import ISLANDS_GUIDE, Finding, error
 from lantern.check.manifest import FIELD_TYPES, DataBlockSchema, KitManifest
@@ -239,6 +239,17 @@ def _check_url(path: PurePosixPath, line: int, attribute: str, value: str) -> It
 
 
 def _check_data_block(note: Note, fence: Fence, schema: DataBlockSchema, context: Context) -> Iterator[Finding]:
+    findings = list(_check_data_fields(note, fence, schema, context))
+    yield from findings
+    if findings or fence.lang != chart.BLOCK:
+        return
+    try:
+        chart.read_block("\n".join(fence.content), note.path, context.text)
+    except chart.ChartError as problem:
+        yield error(note.path, fence.line, DATA_RULE, f"{fence.lang}: {problem.problem}", problem.fix)
+
+
+def _check_data_fields(note: Note, fence: Fence, schema: DataBlockSchema, context: Context) -> Iterator[Finding]:
     path, line, lang = note.path, fence.line, fence.lang
     try:
         data = space.load_yaml("\n".join(fence.content))
