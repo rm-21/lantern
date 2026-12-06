@@ -1,94 +1,164 @@
-/* lantern.css: the kit's tokens and components (DESIGN.md §7). Plain CSS, no build step.
+/* lantern.css: the kit's tokens, fonts and components (DESIGN.md §7). Plain CSS, no build step.
 
-   Colours are tokens, set for the theme's light scheme and its dark one (slate); islands, charts
-   and the thread panel use only these. Every pair of text and background colours here meets
-   WCAG AA. The series colours stay #rrggbb: charts add an alpha to them for filled areas. */
+   Colours are tokens, set for the theme's light scheme and its dark one (slate): warm paper and ink
+   by day, lamplight by night. Islands, charts, diagrams, maths and the thread panel use only these,
+   and so does site.css, which restyles the theme around them. Every pair of text and background
+   colours here meets WCAG AA. The series colours stay #rrggbb: charts add an alpha to them for
+   filled areas. The fonts are vendored (kit/vendor, in LOCK): Schibsted Grotesk for text, Geist Mono
+   for code and labels, Shantell Sans for everything drawn by hand. */
 
-:root,
-[data-md-color-scheme="default"] {
-  --lt-text: var(--md-default-fg-color, #1f2328);
-  --lt-muted: #57606a;
-  --lt-background: var(--md-default-bg-color, #ffffff);
-  --lt-surface: #f6f8fa;
-  --lt-border: #d0d7de;
-  --lt-grid: #e5e7eb;
-  --lt-accent: #1f5bd1;
-  --lt-on-accent: #ffffff;
-  --lt-mark: #fde68a;
-  --lt-mark-active: #fbbf24;
-  --lt-warning-background: #fef3c7;
-  --lt-warning-text: #713f12;
-  --lt-error-text: #b42318;
-  --lt-series-1: #1f5bd1;
-  --lt-series-2: #c2410c;
-  --lt-series-3: #15803d;
-  --lt-series-4: #a21caf;
-  --lt-series-5: #0e7490;
-  --lt-series-6: #a16207;
+@font-face { font-family: "Schibsted Grotesk"; src: url("vendor/schibsted-grotesk/schibsted-grotesk-latin-wght-normal.woff2") format("woff2"); font-weight: 400 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Schibsted Grotesk"; src: url("vendor/schibsted-grotesk/schibsted-grotesk-latin-wght-italic.woff2") format("woff2"); font-weight: 400 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("vendor/geist-mono/geist-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("vendor/geist-mono/geist-mono-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "Shantell Sans"; src: url("vendor/shantell-sans/shantell-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 300 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "Shantell Sans"; src: url("vendor/shantell-sans/shantell-sans-latin-wght-italic.woff2") format("woff2"); font-weight: 300 800; font-style: italic; font-display: swap; }
+
+:root {
+  --lt-font-text: "Schibsted Grotesk", system-ui, sans-serif;
+  --lt-font-mono: "Geist Mono", ui-monospace, monospace;
+  --lt-font-hand: "Shantell Sans", cursive;
 
   --lt-space-1: 0.25rem;
   --lt-space-2: 0.5rem;
   --lt-space-3: 0.75rem;
   --lt-space-4: 1rem;
-  --lt-space-6: 1.5rem;
-  --lt-radius: 0.375rem;
+  --lt-radius: 4px;
+  --lt-radius-frame: 6px;
   --lt-font-small: 0.8rem;
-  --lt-focus: 2px solid var(--lt-accent);
   --lt-panel-width: min(26rem, 100vw);
+  --lt-quick: 0.15s; /* hover: colour, lift */
+  --lt-pace: 0.25s; /* everything that opens, turns, slides or rises */
+  --lt-slow: 0.7s; /* the logo's flame going out or lighting */
+  --lt-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/* Paper and ink. */
+:root,
+[data-md-color-scheme="default"] {
+  --lt-text: #2c231c;
+  --lt-heading: #20180f;
+  --lt-muted: #5e5040;
+  --lt-faint: #6e5f4e;
+  --lt-background: #faf5ee;
+  --lt-surface: #f3eadc;
+  --lt-code-background: #f1e7d8;
+  --lt-border: #e4d6c2;
+  --lt-grid: #e4d6c2;
+  --lt-accent: #9a4a14;
+  --lt-accent-line: #c96a2e;
+  --lt-on-accent: #faf5ee;
+  --lt-link: #9e4b16;
+  --lt-link-underline: #9e4b1655;
+  --lt-wash: #e5843f24;
+  --lt-wash-strong: #e5843f4a;
+  --lt-mark: #e5843f40;
+  --lt-mark-active: #e5843f80;
+  --lt-warning: #b4432a;
+  --lt-warning-background: #f6e3c4;
+  --lt-warning-text: #6b3410;
+  --lt-error-text: #a8361f;
+  --lt-code-string: #55691e;
+  --lt-code-number: #a8461f;
+  --lt-code-function: #834c0e;
+  --lt-series-1: #c96a2e;
+  --lt-series-2: #3f7a6a;
+  --lt-series-3: #b48a14;
+  --lt-series-4: #6f57a6;
+  --lt-series-5: #2f6f9f;
+  --lt-series-6: #b03a5b;
+  --lt-logo-frame: #2c231c;
+  --lt-logo-flame: #e57d32;
+  --lt-logo-core: #f5b443;
+  --lt-logo-glow: #e57d322e;
+}
+
+/* Lamplight. */
 [data-md-color-scheme="slate"] {
-  --lt-text: var(--md-default-fg-color, #e6edf3);
-  --lt-muted: #a8b3c1;
-  --lt-background: var(--md-default-bg-color, #1e2129);
-  --lt-surface: #272b35;
-  --lt-border: #444c5a;
-  --lt-grid: #363c48;
-  --lt-accent: #8ab4ff;
-  --lt-on-accent: #0d1117;
-  --lt-mark: #5c3d06;
-  --lt-mark-active: #704c0c;
-  --lt-warning-background: #4a3509;
-  --lt-warning-text: #fde68a;
-  --lt-error-text: #ffa198;
-  --lt-series-1: #8ab4ff;
-  --lt-series-2: #fb923c;
-  --lt-series-3: #4ade80;
-  --lt-series-4: #e879f9;
-  --lt-series-5: #22d3ee;
-  --lt-series-6: #facc15;
+  --lt-text: #ebe1d2;
+  --lt-heading: #f7eddf;
+  --lt-muted: #b0a18f;
+  --lt-faint: #a19380;
+  --lt-background: #1a1612;
+  --lt-surface: #231e19;
+  --lt-code-background: #201b16;
+  --lt-border: #362d25;
+  --lt-grid: #362d25;
+  --lt-accent: #f39e62;
+  --lt-accent-line: #dd8042;
+  --lt-on-accent: #1a1612;
+  --lt-link: #f3a670;
+  --lt-link-underline: #f3a67055;
+  --lt-wash: #f39e6222;
+  --lt-wash-strong: #f39e6244;
+  --lt-mark: #f39e6238;
+  --lt-mark-active: #f39e6270;
+  --lt-warning: #e8775a;
+  --lt-warning-background: #3b2a14;
+  --lt-warning-text: #f3d9a4;
+  --lt-error-text: #f29a85;
+  --lt-code-string: #c3cf8e;
+  --lt-code-number: #eda27b;
+  --lt-code-function: #efc283;
+  --lt-series-1: #f39e62;
+  --lt-series-2: #8fb8a8;
+  --lt-series-3: #e9c46a;
+  --lt-series-4: #b9a3d9;
+  --lt-series-5: #7fb3d5;
+  --lt-series-6: #e58a9e;
+  --lt-logo-frame: #ebe1d2;
+  --lt-logo-flame: #f39a48;
+  --lt-logo-core: #ffd47e;
+  --lt-logo-glow: #f39a4833;
 }
 
-/* ── page parts the renderer adds ─────────────────────────────────────────── */
-
-.lt-summary {
-  color: var(--lt-muted);
-  font-size: 1.05em;
+/* Made from a scheme's colours, so set where each scheme is: a var() resolves where it is declared. */
+:root,
+[data-md-color-scheme] {
+  --lt-focus: 2px solid var(--lt-accent);
+  --lt-frame-background: color-mix(in srgb, var(--lt-surface) 55%, var(--lt-background));
 }
 
-.lt-updated {
-  color: var(--lt-muted);
-  font-size: var(--lt-font-small);
-  margin-top: var(--lt-space-6);
+/* ── frames: islands, charts and diagrams sit in one frame, titled in the hand font ── */
+
+.lt-island,
+.md-typeset .lt-chart,
+.lt-chart,
+.md-typeset div.mermaid {
+  margin: 1.1em 0;
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius-frame);
+  background: var(--lt-frame-background);
 }
 
-/* ── islands ──────────────────────────────────────────────────────────────── */
+.lt-island[data-title]::before,
+.md-typeset .lt-chart figcaption,
+.lt-chart figcaption {
+  font-family: var(--lt-font-hand);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--lt-heading);
+}
+
+/* ── islands: with sketched controls ──────────────────────────────────────── */
 
 .lt-island {
-  border: 1px solid var(--lt-border);
-  border-radius: var(--lt-radius);
-  padding: var(--lt-space-3);
-  margin: var(--lt-space-4) 0;
-  background: var(--lt-surface);
+  padding: 0.7rem 1rem 0.8rem;
   color: var(--lt-text);
   max-width: 100%;
   overflow-x: auto;
 }
 
+.lt-island[data-title]::before {
+  content: attr(data-title);
+  display: block;
+  margin-bottom: 0.3rem;
+}
+
 .lt-canvas {
   display: block;
   width: 100%;
-  height: 16rem;
+  height: 15rem;
   touch-action: pan-y;
 }
 
@@ -96,28 +166,66 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--lt-space-2) var(--lt-space-4);
-  margin-top: var(--lt-space-2);
+  margin-top: 0.6rem;
 }
 
 .lt-slider {
   display: flex;
   align-items: center;
-  gap: var(--lt-space-2);
-  font-size: var(--lt-font-small);
+  gap: var(--lt-space-3);
+  font-family: var(--lt-font-hand);
+  font-size: 16px;
+  color: var(--lt-muted);
   min-width: 12rem;
   flex: 1 1 12rem;
 }
 
 .lt-slider input {
   flex: 1;
-  accent-color: var(--lt-accent);
-  min-height: 1.75rem; /* a finger can hit it */
+  appearance: none;
+  background: none;
+  height: 1.75rem; /* a finger can hit it */
+  cursor: pointer;
+}
+
+/* A pencil-dashed track and a blot of ink for the thumb. */
+.lt-slider input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, var(--lt-muted) 0 7px, transparent 7px 10px);
+}
+
+.lt-slider input::-moz-range-track {
+  height: 3px;
+  background: repeating-linear-gradient(90deg, var(--lt-muted) 0 7px, transparent 7px 10px);
+}
+
+.lt-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7.5px;
+  border-radius: 48% 52% 45% 55%;
+  background: var(--lt-accent);
+  border: 2px solid var(--lt-background);
+  box-shadow: 0 0 0 1.5px var(--lt-accent);
+}
+
+.lt-slider input::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 48% 52% 45% 55%;
+  background: var(--lt-accent);
+  border: 2px solid var(--lt-background);
 }
 
 .lt-slider output {
   min-width: 2.5em;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--lt-accent);
 }
 
 .lt-island :focus-visible,
@@ -128,24 +236,93 @@
   outline-offset: 2px;
 }
 
-/* ── charts ───────────────────────────────────────────────────────────────── */
+/* ── charts: a quiet frame, a caption in the hand font ────────────────────── */
 
 /* .md-typeset outweighs the theme's own figure rule, which shrinks a figure to fit its content. */
 .md-typeset .lt-chart,
 .lt-chart {
+  display: block;
   width: 100%;
-  margin: var(--lt-space-4) 0;
+  padding: 0.7rem 1rem 0.6rem;
 }
 
+.md-typeset .lt-chart figcaption,
 .lt-chart figcaption {
-  font-weight: 600;
-  margin-bottom: var(--lt-space-2);
+  display: block;
+  max-width: none;
+  margin: 0 0 0.2rem;
+  padding: 0;
+  text-align: left;
+  font-style: normal;
 }
 
 .lt-chart-box {
   position: relative;
-  height: 18rem;
+  height: 17rem;
   width: 100%;
+}
+
+.lt-chart-box canvas {
+  display: block;
+  width: 100%;
+  height: 100%; /* its size before Chart.js sets it, so nothing shifts as it draws */
+}
+
+/* ── switching between light and dark ─────────────────────────────────────── */
+
+.lt-switching *,
+.lt-switching *::before,
+.lt-switching *::after {
+  transition: none !important; /* a switch between light and dark is instant everywhere, icons too */
+}
+
+/* ── diagrams and maths, drawn in the hand font like the charts ───────────── */
+
+/* Mermaid's colours; mermaid-look.js draws diagrams in marker colours that these replace. Set on the
+   body, where the theme makes its sequence diagrams' colours from them (this outweighs its `:root > *`). */
+body[data-md-color-scheme] {
+  --md-mermaid-font-family: var(--lt-font-hand);
+  --md-mermaid-node-bg-color: var(--lt-surface);
+  --md-mermaid-node-fg-color: var(--lt-accent-line);
+  --md-mermaid-edge-color: var(--lt-muted);
+  --md-mermaid-label-fg-color: var(--lt-text);
+  --md-mermaid-label-bg-color: var(--lt-frame-background); /* labels sit on the frame */
+}
+
+.md-typeset div.mermaid {
+  display: flex;
+  justify-content: safe center;
+  overflow-x: auto; /* a wide diagram keeps a readable size and scrolls sideways */
+  padding: 1rem 0.5rem;
+}
+
+.md-typeset .katex {
+  font-size: 1.12em;
+}
+
+.md-typeset .katex :is(.mathnormal, .mathit, .mord, .mbin, .mrel, .mop, .mopen, .mclose, .mpunct, .mathrm, .text) {
+  font-family: var(--lt-font-hand);
+}
+
+.md-typeset .katex .mathnormal {
+  font-style: italic;
+}
+
+.md-typeset .katex-display {
+  margin: 1em 0;
+}
+
+/* Phone width: frames give their room to the drawing. */
+@media (max-width: 44.9844em) {
+  .md-typeset .lt-chart,
+  .lt-chart,
+  .lt-island {
+    padding-inline: 0.7rem;
+  }
+
+  .lt-chart-box {
+    height: 14rem;
+  }
 }
 
 /* ── the thread panel (DESIGN.md §8.2) ────────────────────────────────────── */
@@ -174,6 +351,7 @@
   z-index: 5;
   display: flex;
   gap: var(--lt-space-2);
+  transition: right var(--lt-pace) var(--lt-ease); /* in step with the panel */
 }
 
 /* With the panel open, the toolbar moves clear of it, so Discuss stays in reach. */
@@ -205,7 +383,17 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
 }
 
 .lt-toolbar .lt-button {
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  border-radius: 999px;
+  background: var(--lt-surface);
+  font-family: var(--lt-font-text);
+  font-size: 13px;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
+  transition: transform var(--lt-quick) ease, box-shadow var(--lt-quick) ease;
+}
+
+.lt-toolbar .lt-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
 }
 
 .lt-panel {
@@ -222,10 +410,25 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   border-left: 1px solid var(--lt-border);
   box-shadow: -2px 0 12px rgb(0 0 0 / 20%);
   font-size: 0.75rem;
+  --lt-panel-away: translateX(16px); /* where it slides in from and out to */
+  transition:
+    transform var(--lt-pace) var(--lt-ease),
+    opacity var(--lt-pace) var(--lt-ease),
+    display var(--lt-pace) allow-discrete;
 }
 
+/* It slides out as it slid in; display waits for the slide to end. */
 .lt-panel[hidden] {
   display: none;
+  transform: var(--lt-panel-away);
+  opacity: 0;
+}
+
+@starting-style {
+  .lt-panel:not([hidden]) {
+    transform: var(--lt-panel-away);
+    opacity: 0;
+  }
 }
 
 .lt-panel-head {
@@ -376,6 +579,7 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
     border-left: 0;
     border-top: 1px solid var(--lt-border);
     box-shadow: 0 -2px 12px rgb(0 0 0 / 20%);
+    --lt-panel-away: translateY(16px); /* a sheet rises */
   }
 
   .lt-toolbar {
@@ -383,10 +587,33 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
     bottom: var(--lt-space-2);
   }
 
-  /* The sheet covers the bottom of the screen, so the toolbar moves to the top. */
+  /* The sheet covers the bottom of the screen, so the toolbar moves to the top. It can't glide
+     the height of the screen past the sheet, so it fades in where it lands, as the sheet moves. */
   body:has(.lt-panel:not([hidden])) .lt-toolbar {
     right: var(--lt-space-2); /* outweighs the wide-screen rule above, which this one matches too */
     top: var(--lt-space-2);
     bottom: auto;
+    animation: lt-toolbar-top var(--lt-pace) var(--lt-ease);
+  }
+
+  .lt-toolbar.lt-sheet-closed { /* after the sheet closes, not when the page loads */
+    animation: lt-toolbar-bottom var(--lt-pace) var(--lt-ease);
+  }
+}
+
+@keyframes lt-toolbar-top {
+  from { opacity: 0; transform: translateY(-8px); }
+}
+
+@keyframes lt-toolbar-bottom {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lt-toolbar,
+  .lt-toolbar .lt-button,
+  .lt-panel {
+    transition: none;
+    animation: none !important; /* outweighs the phone toolbar's rules, which are more specific */
   }
 }

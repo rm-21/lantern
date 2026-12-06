@@ -323,6 +323,7 @@ export function startThreads(root) {
 
   function open() {
     panel.hidden = false;
+    toolbar.classList.remove("lt-sheet-closed");
     toggle.setAttribute("aria-expanded", "true");
     activate(state.view.name === "thread" ? state.view.number : null);
     render();
@@ -331,6 +332,7 @@ export function startThreads(root) {
 
   function close() {
     panel.hidden = true;
+    toolbar.classList.add("lt-sheet-closed"); // on a phone it fades back in at the bottom (lantern.css)
     toggle.setAttribute("aria-expanded", "false");
     activate(null);
     toggle.focus();

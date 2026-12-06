@@ -28,7 +28,9 @@ def test_every_vendored_file_is_in_the_lock_with_its_hash() -> None:
     assert on_disk == locked
     for name, entry in lock.items():
         assert "LICENSE" in entry["files"], name
-        assert entry["source"] == f"https://registry.npmjs.org/{name}/-/{name}-{entry['version']}.tgz"
+        package = entry.get("package", name)  # a scoped npm package sits in a folder named without its scope
+        assert package.rpartition("/")[2] == name
+        assert entry["source"] == f"https://registry.npmjs.org/{package}/-/{name}-{entry['version']}.tgz"
         assert entry["integrity"].startswith("sha512-")
 
 

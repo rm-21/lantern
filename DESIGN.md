@@ -321,8 +321,9 @@ line, rule and fix. It checks:
 ## 7. The design kit and islands
 
 ### 7.1 What it is
-`lantern.css` and `lantern.js` (with `threads.js`, the thread panel, which it imports), loaded on every page,
-plus vendored copies of Chart.js, KaTeX and Mermaid (all MIT). Plain static files: no JS build step. The
+`lantern.css` and `lantern.js` (with `threads.js`, the thread panel, which it imports), loaded on every page
+with `site.css` (the look of the pages around the notes, §7.5), plus vendored copies of Chart.js, KaTeX,
+Mermaid and rough.js (all MIT) and of three fonts (OFL). Plain static files: no JS build step. The
 renderer copies them to `/lantern/kit/`. Everything is served by the site itself, never from a CDN. Each
 library loads only on a page that uses it (the theme override looks for its markup in the page). Mermaid
 loads in the head, before the theme's bundle, which draws diagrams with a global `mermaid` and would
@@ -336,7 +337,9 @@ contrast; islands carry their `data-title` as their accessible name.
 
 - `kit/manifest.json` is the kit's contract: version, components, data-block schemas, allowed tags and
   classes, API names. The checker reads it. When a kit change breaks old notes, the checker names each one.
-- `kit/vendor/LOCK` lists each vendored library's version, source URL, npm integrity and each file's sha256, next to its licence. CI
+- `kit/vendor/LOCK` lists each vendored library's version, source URL, npm integrity and each file's sha256, next to its licence.
+  A scoped npm package (the fonts, `@fontsource-variable/…`) sits in a folder named without its scope and
+  records its full name as `package`. CI
   checks it; `check-updates` watches it.
 - The gallery (`/lantern/gallery/`, one example of everything, from `kit/gallery.md`) is the kit's test. It
   passes the checker like any note, and the browser tests draw it.
@@ -388,6 +391,57 @@ More data blocks (plot with sliders, quiz, steps, timeline, compare) come in v1.
   as a chart.
 
 This is a lint against mistakes, and it can be bypassed on purpose. What actually contains an island: §10.3.
+
+### 7.5 The look
+
+Lantern's own design language, chosen 2026-12-06 over five rounds of clickable prototypes. It restyles
+Zensical's modern theme rather than replacing it, so search, navigation and the light and dark toggle stay
+the theme's.
+
+- **Tokens** live once: colours, fonts, spacing and motion in `lantern.css`, the type scale in `site.css`.
+  Colours come for the light scheme (warm paper and ink) and the dark one (lamplight): text, heading, muted and faint text, background, surface, code background, border, the accent
+  (for text) and its stronger line colour (for rules), link, two washes, marks, warning and error, code
+  colours, six series colours and the logo's. Every text colour meets WCAG AA on every background it is used
+  on; the browser tests run axe on the content, header, sidebars, panel and toolbar, light and dark.
+- **Type:** Schibsted Grotesk for text and headings, Geist Mono for code and for labels (small capitals:
+  dates, tags, callout titles, table heads, "/ PROJECTS"), and Shantell Sans for everything drawn by hand.
+  The fonts are vendored (`kit/vendor`, in LOCK) and the two every page uses are preloaded. Body text is
+  19px on a desktop, 18px on a tablet and 17px on a phone.
+- **Drawn by hand:** chart marks and grid lines, island shapes, diagrams and maths are sketched, as if by
+  pen. Charts keep Chart.js for scales, hover, tooltips and gaps; a Chart.js plugin in `lantern.js` draws
+  their marks with rough.js, and they draw when they first scroll into view. Islands are sketched
+  automatically: `lantern.draw` hands the paint function a context whose rectangles and paths rough.js
+  redraws (curves, gradients and a fill of the whole canvas stay plain). Past 150 shapes an island is drawn
+  plain for the rest of the visit, since hatching would be noise and slow to redraw (and a slider shouldn't
+  flip it between the two); `data-sketch="off"` on an island turns it off.
+  rough.js loads only on pages with a chart or an island; without it everything is drawn plain. Mermaid
+  draws in its hand-drawn look through `mermaid-look.js`, loaded right after Mermaid; it colours diagrams
+  through the theme's `--md-mermaid-*` variables, which `lantern.css` sets on the page (the theme makes its
+  sequence diagrams' colours from them there), and through the kit's tokens: flowcharts, sequence,
+  class, state, entity, requirement, Gantt and xy charts, pies, mindmaps, timelines, git graphs,
+  quadrant charts and journeys are in the kit's colours (the browser tests draw each), notes on the
+  wash, what comes in turns (slices, sections, branches) in the charts' series colours. Other kinds
+  may keep some of Mermaid's own colours. A wide diagram keeps a readable size and scrolls
+  sideways. The hand font is preloaded on pages that draw by hand. KaTeX's letters are set in the hand font.
+- **The pages around the notes** (`site.css` and the theme overrides): the header holds the logo, search
+  in the middle and the light and dark toggle at the right; no site name, no tab bar and no footer. The
+  logo is a lantern whose flame burns while the reader is active; after two minutes without input, or while the
+  tab is in the background, it goes out (`data-lt-idle` on `<html>`, set by `lantern.js`), and it lights
+  again when they return. The left rail lists the home page, the projects and the tags page, each with an icon, the current
+  project open on its pages on one continuous line with the current page marked on it.
+  The home page lists projects and recent updates as flat rows under mono labels. Below desktop width the
+  drawer lists the projects, and on a phone code, tables, charts and diagrams stay inside the text's edges.
+- **Motion:** the logo's flame flickers while it burns, content rises in (the title, then the summary,
+  then the rest), a linked heading glows once, foldable sections slide open (in the drawer, a project's
+  list folds on the curve its chevron turns on), the panel slides in and out (on a phone the buttons
+  fade in at the top while it is open, and at the bottom once it closes), and charts grow in when first drawn (not again when
+  the theme changes). Durations and the easing are tokens: quick for hover, the rest at one pace, and the
+  flame going out or lighting slower; the charts' grow-in, a heading's glow and the flame's flicker
+  have their own, longer times. Nothing moves for a reader who asks for reduced motion.
+- **Upgrading Zensical:** `site.css` styles the theme's classes and variables and `theme/partials/header.html`
+  is a copy of the theme's header (`logo.html` replaces the logo it and the drawer include), none of which
+  Zensical promises to keep. Every upgrade gets a look
+  check (§15.4).
 
 ## 8. The service
 
@@ -533,7 +587,7 @@ restarts) and `current`, a link to the build being served.
    rest: each ` ```lantern-chart ` block as its chart, its data inlined (§7.2), `markdown` on `<details>` so their
    Markdown renders, `data-search-exclude` on islands, code removed from the search index, the home page, a
    page for each project without an `index.md`, the tags page, tag chips linking to it, and the page
-   contract of §8.2 (a theme override). Zensical puts titles into its HTML unescaped, so the renderer
+   contract of §8.2 and the header of §7.5 (theme overrides). Zensical puts titles into its HTML unescaped, so the renderer
    escapes every title it hands over. `attr_list` stays off: it would let a note set attributes such as
    `onclick` without writing HTML.
 6. Swap the new site and `ids.json` into place in one step (`current` is replaced by a new link), then delete
@@ -638,7 +692,7 @@ would add no safety, since authorship is only a convention.
   CLI install and the image. `check-updates` resolves new tags to SHAs.
 - The image installs Python packages with `uv sync --locked` (registry packages are hash-checked; there are
   no git dependencies), from a base image pinned by digest. The CLI's one dependency (PyYAML) is resolved at
-  install, not locked. Vendored JS is pinned in `kit/vendor/LOCK`.
+  install, not locked. Vendored JS and fonts are pinned in `kit/vendor/LOCK`.
 
 ---
 
@@ -673,7 +727,8 @@ src/lantern/
                          (render(model, out, island_class=…)), theme/ (Zensical template overrides)
   service/               app.py (site + /api), threads.py (cache, limits, forge calls, daily backup),
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
-  kit/                   lantern.css, lantern.js, threads.js (the thread panel), vendor/ (+ LOCK: version,
+  kit/                   lantern.css (tokens, fonts, components), site.css (the theme's look),
+                         lantern.js, threads.js (the thread panel), mermaid-look.js, vendor/ (+ LOCK: version,
                          source, npm integrity and each file's sha256; licences), manifest.json, gallery.md
   guide/ templates/      package data, read by the CLI and by site/model
 tests/
@@ -741,8 +796,9 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 - **Browser:** Playwright with the real headers (imported from `service/headers.py`): the gallery renders
   (charts, Mermaid, maths); anchoring finds a passage, survives an edit elsewhere, falls back after a
   rewrite, and trims a selection that runs into an island; phone layout; every panel state; an
-  accessibility (axe) check, light and dark, of the content, the panel and the toolbar (the theme's own
-  sidebar and search button fail axe's contrast check, which is the theme's to fix). The site is served by
+  accessibility (axe) check, light and dark, of the content, the header, the sidebars, the panel and the
+  toolbar (with motion reduced, so nothing is measured mid-fade); no page wider than a phone or tablet
+  screen; islands sketched, or plain past the limit or when turned off. The site is served by
   `make_server` over a fake forge; the browser is the Chromium Playwright pins (`playwright install
   chromium`), and the tests fail if a page asks any other site for anything.
 - **CI** on the public repo runs all of it.
@@ -772,6 +828,11 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
     another site for anything. KaTeX isn't loaded by the theme; the kit loads it. `page.content` is
     available in the override's head, which is how each library loads only where it is used. A `.md` file
     in the docs folder becomes a page, so vendored licences are kept as `LICENSE`.
+  - (checked 2026-12-06, for the look) the theme's `partials/*.html` can be
+    overridden from `custom_dir`, including the header and logo; `{% block footer %}`
+    can be emptied in `main.html`; the theme's palette rules are outweighed by
+    `body[data-md-color-scheme][data-md-color-primary]`; its search dialog is styled from `--color-*` rgb
+    triplets; 1rem is 20px.
 - **Text selection on iOS Safari**, and tap-a-paragraph for Discuss, on a real phone.
 - **Rootless Docker** (the `Dockerfile` is written; not yet built, and its two base images still to be pinned
   by digest): container-root writing the bind-mounted data folder as your user; a full build with
@@ -822,6 +883,11 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 Bump the one pin in dotfiles, then rebuild the service first (`apps/up.sh`) and run `install.sh tools` on both
 machines. If the new checker rejects something already published, the site keeps the last build with the
 banner until the note is fixed and published. `check-legion` flags a CLI and service at different versions.
+
+**Upgrading Zensical** (a change to Lantern's own pin) needs a look check, because the look restyles the
+theme's internals (§7.5): run the browser tests, compare `theme/partials/header.html` with the new theme's
+header (and check that it and the drawer still include `partials/logo.html`), and look at the gallery and a note with a chart, a diagram and an island, light and dark, at desktop
+and phone width. Say what changed in the pull request.
 
 ### 15.5 Uninstall
 Remove the compose service and Caddy block, `/data/apps/lantern`, the CLI (`uv tool uninstall lantern`),

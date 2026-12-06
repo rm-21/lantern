@@ -9,6 +9,18 @@
    "chart.umd.min.js": "3f288f4f26882c26b58931fb586a9b4f30370b5de38d69dc005b0bd05b08e113"
   }
  },
+ "geist-mono": {
+  "package": "@fontsource-variable/geist-mono",
+  "version": "5.3.0",
+  "licence": "OFL-1.1",
+  "source": "https://registry.npmjs.org/@fontsource-variable/geist-mono/-/geist-mono-5.3.0.tgz",
+  "integrity": "sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw==",
+  "files": {
+   "LICENSE": "cc815ed4fc045f0e991abb10395b7932bd028c6a067deb13316d6002105074e6",
+   "geist-mono-latin-wght-italic.woff2": "7842d88c32207514dd03ddb9abc6c84b032d6fef58af1177e0b23f6554c80c75",
+   "geist-mono-latin-wght-normal.woff2": "684ad5b531f81d43c1e8c7038262d5db7cdc1f68006e04d6c7769efa8d33c8cc"
+  }
+ },
  "katex": {
   "version": "0.19.1",
   "licence": "MIT",
@@ -48,6 +60,40 @@
   "files": {
    "LICENSE": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
    "mermaid.min.js": "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820"
+  }
+ },
+ "roughjs": {
+  "version": "4.6.6",
+  "licence": "MIT",
+  "source": "https://registry.npmjs.org/roughjs/-/roughjs-4.6.6.tgz",
+  "integrity": "sha512-ZUz/69+SYpFN/g/lUlo2FXcIjRkSu3nDarreVdGGndHEBJ6cXPdKguS8JGxwj5HA5xIbVKSmLgr5b3AWxtRfvQ==",
+  "files": {
+   "LICENSE": "dca9a392272606ac748ac0976a2a1133f14eef841c27beaa51a844d53c56a09d",
+   "rough.js": "6853af8619532f3939b156cd16824d2e14f31e71d3df306ad5558eeafacab194"
+  }
+ },
+ "schibsted-grotesk": {
+  "package": "@fontsource-variable/schibsted-grotesk",
+  "version": "5.3.0",
+  "licence": "OFL-1.1",
+  "source": "https://registry.npmjs.org/@fontsource-variable/schibsted-grotesk/-/schibsted-grotesk-5.3.0.tgz",
+  "integrity": "sha512-ndS6H/KICWANchlHF3q4UdZD+xrZ3Ji0rUobIuXlgvDUzDfqZDsVuXPXZb636nJZMHE9zZ9Fmwgqazm8hMB50Q==",
+  "files": {
+   "LICENSE": "15222412a95d70042e66e79bfb3b985653e0693e4d41703bc131bee9c5aa1aa7",
+   "schibsted-grotesk-latin-wght-italic.woff2": "4c72510c1a185a7b7ae2c9e402fbe531a58b74c95f4d2450f4d58482213c65f7",
+   "schibsted-grotesk-latin-wght-normal.woff2": "4c8b93f431d462c696e12b9d6a033feb3394d36e66e781357c496b95d8a75e05"
+  }
+ },
+ "shantell-sans": {
+  "package": "@fontsource-variable/shantell-sans",
+  "version": "5.3.0",
+  "licence": "OFL-1.1",
+  "source": "https://registry.npmjs.org/@fontsource-variable/shantell-sans/-/shantell-sans-5.3.0.tgz",
+  "integrity": "sha512-FPdHvSi6cngE/DMVCm7Xlls70U0b4/NMJLlcAPvVoq6eot1X8tNOZMRc22Rh9KoAfmmBz7yjsSXvpsYmkhXXVQ==",
+  "files": {
+   "LICENSE": "cde8ad5bfbaa0f4b916daff2b107d45dd7a84706c627fd3f669f6cc2af563843",
+   "shantell-sans-latin-wght-italic.woff2": "0fcdc355c37aff725b1cd969ae83691e02927a371cc94a28f2f16b62d1f722c9",
+   "shantell-sans-latin-wght-normal.woff2": "f15631aba9746668ad895821c72db5825759fe0bddaa4da1e7ea33d0dc2d5477"
   }
  }
 }
