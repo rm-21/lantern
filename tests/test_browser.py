@@ -1,9 +1,11 @@
-"""The kit and the thread panel in a real browser, served with the service's own headers (DESIGN.md §13).
+"""The kit and the thread card in a real browser, served with the service's own headers (DESIGN.md §13).
 
 The site is built once with the real checker and Zensical, and served by ``make_server`` over a
 fake forge. Playwright drives Chromium; axe checks accessibility.
 """
 
+import base64
+import hashlib
 import itertools
 import json
 import re
@@ -24,6 +26,7 @@ from helpers import GALLERY, NOTE_ID, Clock, FakeForge, clone_at, free_port, not
 from playwright.sync_api import (
     Browser,
     ConsoleMessage,
+    FloatRect,
     Locator,
     Page,
     Playwright,
@@ -502,19 +505,19 @@ def test_the_logos_flame_flickers_in_bursts_and_stands_still_between_them(
 
 
 @pytest.mark.parametrize("width", [1280, 375])
-def test_the_thread_panel_slides_out_as_it_slid_in_and_the_toolbar_moves_with_it(
+def test_the_thread_card_rises_and_sinks_and_on_a_phone_the_toolbar_moves_with_it(
     site: Site, browser: Browser, width: int
 ) -> None:
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": width, "height": 800})
     toggle = page.locator(".lt-toolbar .lt-button", has_text="Threads")
     expect(page.locator(".lt-toolbar")).to_have_css("animation-name", "none")  # still as the page loads
     record = """async button => {
-      const panel = document.querySelector('.lt-panel'), bar = document.querySelector('.lt-toolbar'), seen = [];
+      const card = document.querySelector('.lt-card'), bar = document.querySelector('.lt-toolbar'), seen = [];
       button.click();
       for (let i = 0; i < 30; i++) {
         await new Promise(requestAnimationFrame);
         const box = bar.getBoundingClientRect();
-        seen.push([getComputedStyle(panel).transform, getComputedStyle(panel).opacity,
+        seen.push([getComputedStyle(card).transform, getComputedStyle(card).opacity,
                    Math.round(box.right), getComputedStyle(bar).opacity]);
       }
       return seen;
@@ -525,8 +528,8 @@ def test_the_thread_panel_slides_out_as_it_slid_in_and_the_toolbar_moves_with_it
         fades = {opacity for _, opacity, *_ in frames if opacity not in ("0", "1")}
         assert len(slides) > 3, frames  # it slides over several frames, both ways
         assert len(fades) > 3, frames  # and fades
-        if width > 600:  # the toolbar glides beside it rather than jumping
-            assert len({right for *_, right, _ in frames}) > 3, frames
+        if width > 600:  # the card opens over the page: the toolbar stays where it is
+            assert len({right for *_, right, _ in frames}) == 1, frames
         else:  # it moves between the bottom and the top of the screen, fading in where it lands
             assert len({bar for *_, bar in frames if bar not in ("0", "1")}) > 3, frames
 
@@ -542,11 +545,242 @@ def test_the_threads_button_keeps_clear_of_the_page_contents_button(site: Site, 
     assert page.locator(".md-sidebar-button").is_visible()  # below the wide layout, the theme shows it
     assert not page.evaluate(overlap)
     page.locator(".lt-toolbar .lt-button", has_text="Threads").click()
-    expect(page.locator(".lt-panel")).to_be_visible()
-    shut = page.locator(".lt-panel").get_by_role("button", name="Close")
+    expect(page.locator(".lt-card")).to_be_visible()
+    shut = page.locator(".lt-card").get_by_role("button", name="Close")
     shut.click()
-    expect(page.locator(".lt-panel")).to_be_hidden()
-    assert not page.evaluate(overlap)  # nor after the panel has been open
+    expect(page.locator(".lt-card")).to_be_hidden()
+    assert not page.evaluate(overlap)  # nor after the card has been open
+
+
+def test_discuss_and_send_are_drawn_in_the_accent_colours(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    select(page, "GitHub allows")
+    discuss = page.get_by_role("button", name="Discuss", exact=True)
+    discuss.click()
+    accent = page.evaluate(
+        "['--lt-accent', '--lt-on-accent'].map(name => { const probe = document.createElement('i');"
+        " probe.style.color = `var(${name})`; document.body.append(probe);"
+        " const colour = getComputedStyle(probe).color; probe.remove(); return colour; })"
+    )
+    for button in (discuss, page.get_by_role("button", name="Send")):
+        drawn = button.evaluate("b => [getComputedStyle(b).backgroundColor, getComputedStyle(b).color]")
+        assert drawn == accent
+
+
+@pytest.mark.parametrize("width", [1280, 375])
+def test_the_text_box_grows_only_downwards_and_stays_in_the_card(site: Site, browser: Browser, width: int) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": width, "height": 800})
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    expect(box).to_have_css("resize", "vertical")
+    box.evaluate("t => { t.style.width = '3000px'; t.style.height = '3000px'; }")  # what dragging its corner sets
+    inside = """() => {
+      const box = document.querySelector('.lt-card textarea').getBoundingClientRect();
+      const body = document.querySelector('.lt-card-body').getBoundingClientRect();
+      return [box.left >= body.left, box.right <= body.right, box.height <= innerHeight / 2 + 1];
+    }"""
+    assert page.evaluate(inside) == [True, True, True]
+
+
+def card_box(page: Page) -> FloatRect:
+    card = page.locator(".lt-card")
+    expect(card).to_have_css("opacity", "1")
+    box = card.bounding_box()
+    assert box is not None
+    return box
+
+
+def test_a_threads_card_opens_just_under_its_passage_and_a_press_outside_or_escape_closes_it(
+    site: Site, browser: Browser
+) -> None:
+    stored(site, "GitHub allows", suffix="a fixed number of calls")  # no link in it: a click on one follows it
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    mark = page.locator(".lt-mark").first
+    mark.click()
+    card_box(page)
+    page.wait_for_timeout(500)  # the page may scroll to show the card whole
+    passage, card = mark.bounding_box(), card_box(page)
+    assert passage is not None
+    assert card["y"] == pytest.approx(passage["y"] + passage["height"] + 8, abs=3)  # just under the passage
+    assert card["x"] == pytest.approx(passage["x"], abs=3)  # level with its start
+    assert card["y"] + card["height"] <= 800  # and on the screen
+    page.get_by_label("Reply").click()  # a press inside it, or on its toolbar, leaves it open
+    page.locator(".lt-toolbar").dispatch_event("pointerdown")
+    assert page.locator(".lt-card").evaluate("card => !card.hidden")  # visible alone would pass while it fades
+    page.locator("h1").click()  # anywhere outside it
+    expect(page.locator(".lt-card")).to_be_hidden()
+    expect(page.locator(".lt-mark.lt-active")).to_have_count(0)
+    mark.click()
+    card_box(page)
+    page.get_by_label("Reply").fill("draft")
+    page.keyboard.press("Escape")
+    expect(page.locator(".lt-card")).to_be_hidden()
+    assert page.evaluate("document.activeElement.textContent").startswith("Threads")
+    page.locator(".lt-toolbar .lt-button:not(.lt-primary)").click()  # Threads (n) opens the list, not the last view
+    expect(page.locator(".lt-card .lt-threads")).to_be_visible()
+    page.keyboard.press("Escape")
+    mark.click()
+    expect(page.get_by_label("Reply")).to_have_value("draft")  # what was written is kept
+
+
+def test_a_new_threads_card_opens_under_the_selection_and_moves_to_its_passage(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    select(page, "the service counts its calls", 1)
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    card = card_box(page)
+    page.wait_for_timeout(500)  # the page may scroll to show the card whole
+    card = card_box(page)
+    chosen = page.evaluate(
+        "(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.left, r.bottom]; })()"
+    )
+    assert card["y"] == pytest.approx(chosen[1] + 8, abs=3)
+    assert card["x"] == pytest.approx(min(chosen[0], 1280 - card["width"] - 8 - 15), abs=20)  # kept on the page
+    page.get_by_label("Your question").fill("Again?")
+    page.get_by_role("button", name="Send").click()
+    page.get_by_text("Again?").wait_for()
+    mark = page.locator(".lt-mark").first.bounding_box()
+    assert mark is not None
+    assert card_box(page)["y"] == pytest.approx(mark["y"] + mark["height"] + 8, abs=3)
+
+
+def test_the_list_opens_over_the_toolbar_and_on_a_phone_the_card_is_a_sheet(site: Site, browser: Browser) -> None:
+    stored(site, "a fixed number of calls", prefix="GitHub allows", suffix="an hour, so")
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    page.locator(".lt-toolbar .lt-button", has_text="Threads").click()
+    card, bar = card_box(page), page.locator(".lt-toolbar").bounding_box()
+    assert bar is not None
+    assert card["y"] + card["height"] <= bar["y"]  # over the toolbar, clear of it
+    assert card["x"] + card["width"] == pytest.approx(bar["x"] + bar["width"], abs=2)
+    page.set_viewport_size({"width": 375, "height": 800})
+    page.locator(".lt-thread-link").click()
+    sheet = card_box(page)
+    assert (sheet["x"], sheet["width"]) == (0, 375)
+    assert sheet["y"] + sheet["height"] == pytest.approx(800, abs=1)  # over the bottom of the screen
+
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def test_a_picked_file_is_sent_linked_from_the_text_and_shown_in_the_message(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    box.fill("Look:")
+    page.locator(".lt-file-input").set_input_files(
+        files=[{"name": "chart.png", "mimeType": "image/png", "buffer": PNG}]
+    )
+    name = f"{hashlib.sha256(PNG).hexdigest()}.png"
+    expect(box).to_have_value(f"Look: ![chart.png](/api/files/{name}) ")
+    assert site.forge.files == {name: PNG}
+    page.locator(".lt-file-input").set_input_files(
+        files=[{"name": "notes.log", "mimeType": "", "buffer": b"line one\n"}]
+    )
+    log = f"{hashlib.sha256(b'line one\n').hexdigest()}.txt"
+    expect(box).to_have_value(f"Look: ![chart.png](/api/files/{name}) [notes.log](/api/files/{log}) ")
+    page.locator(".lt-file-input").set_input_files(  # a type the browser guessed yields to the extension
+        files=[{"name": "table.csv", "mimeType": "application/vnd.ms-excel", "buffer": b"a,b\n"}]
+    )
+    table = f"{hashlib.sha256(b'a,b\n').hexdigest()}.csv"
+    expect(box).to_have_value(
+        f"Look: ![chart.png](/api/files/{name}) [notes.log](/api/files/{log}) [table.csv](/api/files/{table}) "
+    )
+    box.fill("")
+    page.locator(".lt-file-input").set_input_files(files=[{"name": "[]", "mimeType": "text/plain", "buffer": b"x"}])
+    expect(box).to_have_value(f"[file](/api/files/{hashlib.sha256(b'x').hexdigest()}.txt) ")  # never an empty link
+    box.fill(f"Look: ![chart.png](/api/files/{name}) [notes.log](/api/files/{log}) ")
+    page.get_by_role("button", name="Send").click()
+    shown = page.locator(".lt-message-body a > img")
+    expect(shown).to_have_attribute("src", f"/api/files/{name}")
+    assert shown.evaluate("image => image.naturalWidth") == 1  # served, and allowed by the page's policy
+    expect(page.locator(".lt-message-body a", has_text="notes.log")).to_have_attribute("href", f"/api/files/{log}")
+    assert site.forge.files[table] == b"a,b\n"
+
+
+def test_a_pasted_screenshot_is_attached_and_a_file_not_taken_is_refused(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    box.evaluate(
+        """(box, bytes) => {
+          const data = new DataTransfer();
+          data.items.add(new File([new Uint8Array(bytes)], "image.png", { type: "image/png" }));
+          box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        }""",
+        list(PNG),
+    )
+    expect(box).to_have_value(f"![screenshot](/api/files/{hashlib.sha256(PNG).hexdigest()}.png) ")
+    page.locator(".lt-file-input").set_input_files(
+        files=[{"name": "logo.svg", "mimeType": "image/svg+xml", "buffer": b"<svg/>"}]
+    )
+    expect(page.locator(".lt-card .lt-error")).to_have_text(
+        "Not attached: logo.svg isn't a kind taken: "
+        "send .png, .jpg, .jpeg, .webp, .gif, .pdf, .txt, .log, .md, .csv or .json."
+    )
+    assert len(site.forge.files) == 1
+    assert page.get_by_role("button", name="Send").is_enabled()  # the text can still be sent
+
+
+def test_a_file_lands_in_the_form_it_was_attached_in_though_another_is_open_when_it_arrives(
+    site: Site, browser: Browser
+) -> None:
+    stored(site, "GitHub allows", suffix="a fixed number of calls")
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    held: list[Route] = []
+    page.route("**/api/files", lambda route: held.append(route))  # the upload waits
+    select(page, "the service counts its calls", 1)
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    page.locator(".lt-file-input").set_input_files(
+        files=[{"name": "chart.png", "mimeType": "image/png", "buffer": PNG}]
+    )
+    page.wait_for_function("document.querySelector('.lt-card .lt-muted')?.textContent === 'Attaching a file…'")
+    page.evaluate("getSelection().removeAllRanges()")
+    page.locator(".lt-mark").first.click()  # the thread's reply box: as empty as the question's was
+    expect(page.get_by_label("Reply")).to_have_value("")
+    with page.expect_response("**/api/files"):
+        held[0].continue_()
+    page.wait_for_timeout(200)  # the page puts the link in once it has read the answer
+    expect(page.get_by_label("Reply")).to_have_value("")  # not given the question's file
+    page.keyboard.press("Escape")
+    select(page, "the service counts its calls", 1)
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    expect(page.get_by_label("Your question")).to_have_value(
+        f"![chart.png](/api/files/{hashlib.sha256(PNG).hexdigest()}.png) "
+    )
+
+
+def test_a_file_too_large_or_refused_by_the_service_says_why_and_a_dropped_file_is_attached(
+    site: Site, browser: Browser
+) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    error = page.locator(".lt-card .lt-error")
+    big = PNG + b"\0" * (5 * 1024 * 1024)
+    page.locator(".lt-file-input").set_input_files(files=[{"name": "big.png", "mimeType": "image/png", "buffer": big}])
+    expect(error).to_have_text("Not attached: big.png is over 5 MB.")
+    page.locator(".lt-file-input").set_input_files(
+        files=[{"name": "fake.png", "mimeType": "image/png", "buffer": b"not a picture"}]
+    )
+    expect(error).to_contain_text("Not attached: the file isn't image/png, as it was sent: send an image")
+    assert site.forge.files == {}
+    assert page.get_by_role("button", name="Send").is_enabled()  # a refused file doesn't turn threads off
+    box.fill("Here:")
+    box.evaluate(
+        """(box, bytes) => {
+          const data = new DataTransfer();
+          data.items.add(new File([new Uint8Array(bytes)], "dropped.png", { type: "image/png" }));
+          box.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+        }""",
+        list(PNG),
+    )
+    expect(box).to_have_value(f"Here: ![dropped.png](/api/files/{hashlib.sha256(PNG).hexdigest()}.png) ")
+    expect(error).to_have_count(0)
 
 
 def test_nothing_moves_for_a_reader_who_asks_for_reduced_motion(site: Site, browser: Browser) -> None:
@@ -895,9 +1129,9 @@ def test_a_rewritten_passage_falls_back_to_its_heading_then_to_the_top(site: Sit
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
     page.get_by_role("button", name="Threads (2)").click()
     assert page.locator("mark.lt-mark").count() == 0
-    panel = page.get_by_role("complementary", name="Threads")
-    panel.get_by_role("heading", name="About an earlier version").wait_for()
-    items = panel.locator(".lt-thread-link").all_inner_texts()
+    card = page.get_by_role("complementary", name="Threads")
+    card.get_by_role("heading", name="About an earlier version").wait_for()
+    items = card.locator(".lt-thread-link").all_text_contents()  # as written: the label is drawn in capitals
     assert "under “Backing off”" in items[0]
     assert "under" not in items[1]
 
@@ -931,14 +1165,14 @@ def test_a_selection_is_kept_within_the_block_it_starts_in(site: Site, browser: 
     assert site.forge.stored[1].meta.quote == "as it goes."
 
 
-# ── the panel's states ───────────────────────────────────────────────────────
+# ── the card's states ───────────────────────────────────────────────────────
 
 
 def test_no_threads_yet_says_how_to_start_one(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
     page.get_by_role("button", name="Threads (0)").click()
     page.get_by_role("complementary", name="Threads").get_by_text("No threads on this page yet").wait_for()
-    assert page.evaluate("document.activeElement.id") == "lt-panel-title"
+    assert page.evaluate("document.activeElement.id") == "lt-card-title"
 
 
 def test_loading_shows_until_the_threads_arrive(site: Site, browser: Browser) -> None:
@@ -956,21 +1190,21 @@ def test_reading_replying_and_done(site: Site, browser: Browser) -> None:
     number = stored(site, REPEATED, prefix="When the limit is reached it waits; then", body="Why **zero**?")
     page, watched = open_page(browser, f"{site.base}{NOTE_URL}")
     page.locator("mark.lt-mark").click()
-    panel = page.get_by_role("complementary", name="Threads")
-    assert panel.locator(".lt-message-body strong").inner_text() == "zero"
-    assert panel.locator(".lt-message-head time").get_attribute("title")
-    panel.get_by_label("Reply").fill("Because the window starts again.")
-    panel.get_by_role("button", name="Send").click()
+    card = page.get_by_role("complementary", name="Threads")
+    assert card.locator(".lt-message-body strong").inner_text() == "zero"
+    assert card.locator(".lt-message-head time").get_attribute("title")
+    card.get_by_label("Reply").fill("Because the window starts again.")
+    card.get_by_role("button", name="Send").click()
     page.get_by_role("status").filter(has_text="Reply sent.").wait_for(state="attached")
     assert site.forge.stored[number].messages[-1].body == "Because the window starts again."
-    panel.get_by_role("button", name="Done").click()
+    card.get_by_role("button", name="Done").click()
     page.get_by_role("status").filter(has_text="Thread closed.").wait_for(state="attached")
     assert site.forge.stored[number].closure is not None
-    panel.get_by_text("Closed (done). Writing again reopens it.").wait_for()
+    card.get_by_text("Closed (done). Writing again reopens it.").wait_for()
     mark = page.locator("mark.lt-mark")
     assert "lt-closed" in (mark.get_attribute("class") or "")
-    panel.get_by_label("Reply").fill("One more thing.")
-    panel.get_by_role("button", name="Send").click()
+    card.get_by_label("Reply").fill("One more thing.")
+    card.get_by_role("button", name="Send").click()
     page.get_by_role("status").filter(has_text="Reply sent.").wait_for(state="attached")
     until(lambda: "lt-closed" not in (mark.get_attribute("class") or ""))
     assert watched.problems == []
@@ -989,21 +1223,21 @@ def test_the_list_says_whose_turn_it_is_and_how_closed_threads_were_closed(site:
         site.forge.stored[number] = replace(site.forge.stored[number], closure=closure)
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
     page.get_by_role("button", name="Threads (2)").click()
-    panel = page.get_by_role("complementary", name="Threads")
-    summaries = panel.locator(".lt-thread-link .lt-muted")
+    card = page.get_by_role("complementary", name="Threads")
+    summaries = card.locator(".lt-thread-link .lt-muted")
     summaries.first.wait_for()
-    assert summaries.all_inner_texts()[:2] == [f"#{waiting} · open · 0 replies", f"#{answered} · your turn · 1 reply"]
-    closed = panel.locator("details")
+    assert summaries.all_text_contents()[:2] == [f"#{waiting} · open · 0 replies", f"#{answered} · your turn · 1 reply"]
+    closed = card.locator("details")
     assert closed.locator("summary").inner_text() == "Closed (3)"
     assert closed.get_attribute("open") is None  # collapsed
     closed.locator("summary").click()
-    assert [text.split(" · ")[1] for text in summaries.all_inner_texts()[2:]] == [
+    assert [text.split(" · ")[1] for text in summaries.all_text_contents()[2:]] == [
         "done",
         "updated in 0123456",
         "resolved: As meant",
     ]
     summaries.nth(3).click()
-    panel.get_by_text("Closed (updated in 0123456). Writing again reopens it.").wait_for()
+    card.get_by_text("Closed (updated in 0123456). Writing again reopens it.").wait_for()
 
 
 def test_a_failed_done_says_so_and_leaves_the_thread_open(site: Site, browser: Browser) -> None:
@@ -1011,14 +1245,14 @@ def test_a_failed_done_says_so_and_leaves_the_thread_open(site: Site, browser: B
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
     page.locator("mark.lt-mark").click()
     page.route(f"**/api/threads/{number}/close", lambda route: route.abort(), times=1)
-    panel = page.get_by_role("complementary", name="Threads")
-    panel.get_by_role("button", name="Done").click()
-    alert = panel.get_by_role("alert")
+    card = page.get_by_role("complementary", name="Threads")
+    card.get_by_role("button", name="Done").click()
+    alert = card.get_by_role("alert")
     alert.wait_for()
     assert alert.inner_text() == "You're offline, or the site can't be reached. Try again when you can."
     assert site.forge.stored[number].closure is None
-    panel.get_by_role("button", name="Done").click()
-    panel.get_by_text("Closed (done). Writing again reopens it.").wait_for()
+    card.get_by_role("button", name="Done").click()
+    card.get_by_text("Closed (done). Writing again reopens it.").wait_for()
 
 
 def test_done_refused_as_unavailable_turns_writing_off_in_the_thread(site: Site, browser: Browser) -> None:
@@ -1027,31 +1261,31 @@ def test_done_refused_as_unavailable_turns_writing_off_in_the_thread(site: Site,
     page.locator("mark.lt-mark").click()
     body = json.dumps({"error": "GitHub can't be reached"})
     page.route(f"**/api/threads/{number}/close", lambda route: route.fulfill(status=503, body=body), times=1)
-    panel = page.get_by_role("complementary", name="Threads")
-    panel.get_by_role("button", name="Done").click()
-    alert = panel.locator(".lt-error[role=alert]")
+    card = page.get_by_role("complementary", name="Threads")
+    card.get_by_role("button", name="Done").click()
+    alert = card.locator(".lt-error[role=alert]")
     alert.wait_for()
     assert alert.inner_text() == "Threads are unavailable: GitHub can't be reached."
-    assert panel.get_by_role("button", name="Done").is_disabled()
-    assert panel.get_by_role("button", name="Send").is_disabled()
+    assert card.get_by_role("button", name="Done").is_disabled()
+    assert card.get_by_role("button", name="Send").is_disabled()
     assert site.forge.stored[number].closure is None
 
 
-def test_the_threads_button_opens_and_closes_the_panel_and_focus_follows(site: Site, browser: Browser) -> None:
+def test_the_threads_button_opens_and_closes_the_card_and_focus_follows(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
     toggle = page.get_by_role("button", name="Threads (0)")
-    panel = page.get_by_role("complementary", name="Threads")
+    card = page.get_by_role("complementary", name="Threads")
     toggle.click()
-    panel.wait_for()
+    card.wait_for()
     assert toggle.get_attribute("aria-expanded") == "true"
-    assert page.evaluate("document.activeElement.id") == "lt-panel-title"
+    assert page.evaluate("document.activeElement.id") == "lt-card-title"
     toggle.click()
-    panel.wait_for(state="hidden")
+    card.wait_for(state="hidden")
     assert toggle.get_attribute("aria-expanded") == "false"
     assert page.evaluate("document.activeElement.textContent") == "Threads (0)"
     toggle.click()
-    panel.get_by_role("button", name="Close").click()
-    panel.wait_for(state="hidden")
+    card.get_by_role("button", name="Close").click()
+    card.wait_for(state="hidden")
     assert page.evaluate("document.activeElement.textContent") == "Threads (0)"
 
 
@@ -1060,10 +1294,10 @@ def test_threads_that_fail_to_load_offer_to_try_again(site: Site, browser: Brows
     page.route("**/api/threads?*", lambda route: route.abort(), times=1)
     page.goto(f"{site.base}{NOTE_URL}")
     page.get_by_role("button", name="Threads (0)").click()
-    panel = page.get_by_role("complementary", name="Threads")
-    panel.get_by_text("Threads couldn't be loaded: You're offline, or the site can't be reached.").wait_for()
-    panel.get_by_role("button", name="Try again").click()
-    panel.get_by_text("No threads on this page yet").wait_for()
+    card = page.get_by_role("complementary", name="Threads")
+    card.get_by_text("Threads couldn't be loaded: You're offline, or the site can't be reached.").wait_for()
+    card.get_by_role("button", name="Try again").click()
+    card.get_by_text("No threads on this page yet").wait_for()
 
 
 def test_a_thread_started_before_a_retried_load_is_marked_once(site: Site, browser: Browser) -> None:
@@ -1101,12 +1335,12 @@ def test_a_write_the_service_refuses_says_why(
     page.route("**/api/threads", lambda route: route.fulfill(status=status, body=body), times=1)
     select(page, REPEATED)
     start_thread(page, "Refused?")
-    panel = page.get_by_role("complementary", name="Threads")
-    alert = panel.locator(".lt-error[role=alert]")
+    card = page.get_by_role("complementary", name="Threads")
+    alert = card.locator(".lt-error[role=alert]")
     alert.wait_for()
     assert alert.inner_text() == says
     assert page.get_by_label("Your question").input_value() == "Refused?"
-    assert panel.get_by_role("button", name="Retry").is_disabled() == turned_off
+    assert card.get_by_role("button", name="Retry").is_disabled() == turned_off
     select(page, REPEATED)
     page.wait_for_timeout(300)
     assert page.get_by_role("button", name="Discuss", exact=True).is_visible() != turned_off
@@ -1147,11 +1381,11 @@ def test_a_link_in_a_marked_passage_is_followed_and_the_mark_opens_by_key(site: 
     until(lambda: page.url.endswith("#backing-off"))
     link.focus()
     page.keyboard.press("Enter")
-    panel = page.get_by_role("complementary", name="Threads")
-    assert panel.is_hidden()
+    card = page.get_by_role("complementary", name="Threads")
+    assert card.is_hidden()
     page.locator("mark.lt-mark").focus()
     page.keyboard.press("Enter")
-    panel.get_by_role("heading", name="#1").wait_for()
+    card.get_by_role("heading", name="#1").wait_for()
 
 
 def test_message_times_say_how_long_ago(site: Site, browser: Browser) -> None:
@@ -1162,12 +1396,12 @@ def test_message_times_say_how_long_ago(site: Site, browser: Browser) -> None:
     site.forge.stored[number] = replace(thread, messages=tuple(Message(READER, "Hm", now - age) for age in ages))
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
     page.locator("mark.lt-mark").click()
-    times = page.locator(".lt-message-head time").all_inner_texts()
+    times = page.locator(".lt-message-head time").all_text_contents()  # as written: the label is drawn in capitals
     assert times == ["just now", "59 minutes ago", "2 days ago", "last year"]
 
 
 @pytest.mark.parametrize("viewport", [{"width": 1280, "height": 800}, {"width": 375, "height": 700}])
-def test_discuss_stays_in_reach_with_the_panel_open(site: Site, browser: Browser, viewport: dict[str, int]) -> None:
+def test_discuss_stays_in_reach_with_the_card_open(site: Site, browser: Browser, viewport: dict[str, int]) -> None:
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport=viewport)
     page.get_by_role("button", name="Threads (0)").click()
     page.get_by_text("No threads on this page yet").wait_for()
@@ -1225,7 +1459,7 @@ def test_a_selection_running_past_the_end_of_the_note_can_be_discussed(site: Sit
         }"""
     )
     page.get_by_role("button", name="Discuss", exact=True).click()
-    assert page.locator(".lt-panel blockquote").inner_text().startswith("When the limit is reached")
+    assert page.locator(".lt-card blockquote").inner_text().startswith("When the limit is reached")
 
 
 def test_a_failed_send_keeps_the_text_and_offers_retry(site: Site, browser: Browser) -> None:
@@ -1243,11 +1477,11 @@ def test_a_failed_send_keeps_the_text_and_offers_retry(site: Site, browser: Brow
     page.get_by_role("button", name="Retry").click()
     page.get_by_role("status").filter(has_text="Thread started.").wait_for(state="attached")
     assert site.forge.stored[1].messages[0].body == "Will this arrive?"
-    assert page.evaluate(focused) == "lt-panel-title"
+    assert page.evaluate(focused) == "lt-card-title"
     page.get_by_role("button", name="Close").click()
     assert page.locator("mark.lt-active").count() == 0
-    page.get_by_role("button", name="Threads (1)").click()
-    assert page.locator("mark.lt-active").count() == 1  # the thread shown is lit again
+    page.locator("mark.lt-mark").first.click()
+    expect(page.locator("mark.lt-active")).not_to_have_count(0)  # the thread shown is lit again
 
 
 def test_too_many_writes_says_when_to_try_again(site: Site, browser: Browser) -> None:
@@ -1304,7 +1538,7 @@ def test_unavailable_threads_show_a_banner_and_turn_discuss_off(data: Path, brow
         ]
 
 
-def test_phone_width_puts_the_panel_over_the_bottom_of_the_page(site: Site, browser: Browser) -> None:
+def test_phone_width_puts_the_card_over_the_bottom_of_the_page(site: Site, browser: Browser) -> None:
     page, _ = open_page(
         browser,
         f"{site.base}{NOTE_URL}",
@@ -1819,7 +2053,7 @@ def test_a_save_that_fails_keeps_the_last_copy_and_a_same_version_saves_nothing(
 
 
 @pytest.mark.parametrize("scheme", ["default", "slate"])
-def test_the_page_its_header_sidebars_and_panel_pass_axe(site: Site, browser: Browser, scheme: str) -> None:
+def test_the_page_its_header_sidebars_and_card_pass_axe(site: Site, browser: Browser, scheme: str) -> None:
     stored(site, REPEATED, prefix="When the limit is reached it waits; then")
     for url in (f"{site.base}{GALLERY_URL}", f"{site.base}{NOTE_URL}", f"{site.base}/", f"{site.base}/tags/"):
         page, _ = open_page(browser, url, reduced_motion="reduce")  # colours, not ones fading in
@@ -1827,9 +2061,11 @@ def test_the_page_its_header_sidebars_and_panel_pass_axe(site: Site, browser: Br
         if url.endswith(NOTE_URL):
             page.locator("mark.lt-mark").click()
             page.get_by_label("Reply").wait_for()
+            select(page, "GitHub allows")
+            page.get_by_role("button", name="Discuss", exact=True).wait_for()
         elif url.endswith(GALLERY_URL):
             page.wait_for_selector("div.mermaid")
-        parts = {"include": [[".md-header"], [".md-sidebar"], [".md-content"], [".lt-panel"], [".lt-toolbar"]]}
+        parts = {"include": [[".md-header"], [".md-sidebar"], [".md-content"], [".lt-card"], [".lt-toolbar"]]}
         violations = Axe().run(page, context=parts, options={"runOnly": ["wcag2a", "wcag2aa"]}).response["violations"]
         found = [
             f"{violation['id']} {node['target']}: {node['failureSummary']}"

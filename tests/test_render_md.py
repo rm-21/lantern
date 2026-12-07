@@ -42,8 +42,38 @@ def test_everything_else_stays_text(text: str, html: str) -> None:
     assert message_html(text) == html
 
 
-def test_an_image_becomes_a_link_after_its_bang() -> None:
-    assert message_html("![alt](/x.png)") == '<p>!<a href="/x.png" rel="noopener noreferrer">alt</a></p>\n'
+IMAGE = f"{'a' * 64}.png"
+
+
+def test_an_attached_image_is_shown() -> None:
+    assert (
+        message_html(f"![the chart](/api/files/{IMAGE})") == f'<p><img src="/api/files/{IMAGE}" alt="the chart"></p>\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "/x.png",
+        "https://example.com/a.png",
+        f"//example.com/api/files/{IMAGE}",
+        f"/api/files/{'a' * 64}.pdf",
+        f"/api/files/{'a' * 64}.svg",
+        f"/api/files/{'A' * 64}.png",
+        f"/api/files/../{IMAGE}",
+        "data:image/png;base64,AAAA",
+    ],
+)
+def test_any_other_image_is_only_its_words(address: str) -> None:
+    assert message_html(f"![the <chart>]({address})") == "<p>the &lt;chart&gt;</p>\n"
+
+
+def test_an_attached_file_that_isnt_an_image_is_a_link() -> None:
+    pdf = f"{'b' * 64}.pdf"
+    assert (
+        message_html(f"[report](/api/files/{pdf})")
+        == f'<p><a href="/api/files/{pdf}" rel="noopener noreferrer">report</a></p>\n'
+    )
 
 
 @pytest.mark.parametrize("href", ["/orbit/a/", "/orbit/a/#heading", "../b/", "b/", "#heading", "/orbit/a/?q=1"])
@@ -89,11 +119,11 @@ def test_a_backslash_in_a_link_is_escaped_into_the_path() -> None:
     ],
 )
 def test_the_link_filter_refuses_what_browsers_read_as_another_host(value: str) -> None:
-    assert render_md._same_site_link("a", "href", value) is None
+    assert render_md._kept("a", "href", value) is None
 
 
 def test_the_link_filter_keeps_other_attributes() -> None:
-    assert render_md._same_site_link("ol", "start", "//example.com") == "//example.com"  # only href is a link
+    assert render_md._kept("ol", "start", "//example.com") == "//example.com"  # only href is a link
 
 
 @pytest.mark.parametrize(

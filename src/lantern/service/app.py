@@ -9,6 +9,8 @@ commit fails to build, every page shows a banner saying the site is behind, and 
 
 The threads API takes JSON, and writes only from the site's own pages: each needs ``X-Lantern: 1``
 and the site's ``Origin``. Message text goes out as cleaned HTML (:mod:`lantern.service.render_md`).
+A file to attach is sent as its own bytes, with its type, under the same rules; files are served
+back under their names, an image to be shown, any other kind only as a download.
 """
 
 import hashlib
@@ -22,7 +24,7 @@ import re
 import signal
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, fields
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,7 +32,7 @@ from pathlib import Path
 from types import FrameType
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from lantern import VERSION, auth, git_repo
+from lantern import VERSION, attachments, auth, git_repo
 from lantern.check import load_manifest
 from lantern.forge import github
 from lantern.forge.base import Message, Thread
@@ -47,9 +49,12 @@ NO_FORGE = "this service has no forge"
 """Why threads are off, when nothing more precise is known."""
 BACKUP_DIR = "backup"
 """The folder, in the data folder, of the daily export of every thread (DESIGN.md §8.4)."""
+FILES_DIR = "files"
+"""The folder, in the data folder, of the copies of files attached to threads (DESIGN.md §8.5)."""
 API_PREFIX = "/api/"
 STATUS_PATH = f"{API_PREFIX}status"
 THREADS_PATH = f"{API_PREFIX}threads"
+FILES_PATH = attachments.URL_PREFIX.rstrip("/")
 WRITE_HEADER = "X-Lantern"
 """The header every write carries; a page of another site can't send it without asking first."""
 WRITE_HEADER_VALUE = "1"
@@ -72,6 +77,7 @@ _ERROR_STATUS: dict[type[threads.ThreadsError], HTTPStatus] = {
     threads.InvalidRequestError: HTTPStatus.BAD_REQUEST,
     threads.NoSuchNoteError: HTTPStatus.NOT_FOUND,
     threads.NoSuchThreadError: HTTPStatus.NOT_FOUND,
+    threads.NoSuchFileError: HTTPStatus.NOT_FOUND,
     threads.TooManyWritesError: HTTPStatus.TOO_MANY_REQUESTS,
     threads.UnavailableError: HTTPStatus.SERVICE_UNAVAILABLE,
 }
@@ -165,6 +171,15 @@ class _Server(ThreadingHTTPServer):
         self.threads_off = threads_off
 
 
+@dataclass(frozen=True)
+class _File:
+    """A file attached to a thread, as an API call answers it."""
+
+    name: str
+    kind: attachments.Kind
+    data: bytes
+
+
 class _ApiError(Exception):
     """A request the API refuses before it reaches the threads."""
 
@@ -189,6 +204,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True  # one write per connection: a refused write's body is never read
         server = self._server()
         url = urlsplit(self.path)
+        if url.path == FILES_PATH:
+            self._answer(lambda api: self._add_file(api, server.origin), send_body=True)
+            return
         write = _THREAD_WRITE.fullmatch(url.path)
         if url.path != THREADS_PATH and write is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"no such API: {url.path}"}, send_body=True)
@@ -220,6 +238,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == THREADS_PATH:
             self._answer(lambda api: _note_threads(api, url.query), send_body=send_body)
+            return
+        if url.path.startswith(attachments.URL_PREFIX):
+            name = url.path.removeprefix(attachments.URL_PREFIX)
+            if attachments.kind_named(name) is not None and _matches(
+                self.headers.get("If-None-Match"), _file_tag(name)
+            ):
+                self.send_response(HTTPStatus.NOT_MODIFIED)  # named by its contents, a file never changes
+                self.send_header("ETag", _file_tag(name))
+                self.end_headers()
+                return
+            self._answer(lambda api: _File(name, *api.file(name)), send_body=send_body)
             return
         if url.path.startswith(API_PREFIX):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"no such API: {url.path}"}, send_body=send_body)
@@ -254,7 +283,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.OK, kind, body, send_body=send_body, etag=etag)
 
-    def _answer(self, call: Callable[[threads.Threads], dict[str, object]], *, send_body: bool) -> None:
+    def _answer(self, call: Callable[[threads.Threads], dict[str, object] | _File], *, send_body: bool) -> None:
         """Answer an API request with what ``call`` returns, or with the error that stopped it."""
         server = self._server()
         api = server.threads
@@ -273,7 +302,10 @@ class _Handler(BaseHTTPRequestHandler):
             code, message = HTTPStatus.INTERNAL_SERVER_ERROR, "the service failed: see its log"
         else:
             # outside the try: a client that has gone isn't a failure to answer
-            self._send_json(HTTPStatus.OK, document, send_body=send_body)
+            if isinstance(document, _File):
+                self._send_file(document, send_body=send_body)
+            else:
+                self._send_json(HTTPStatus.OK, document, send_body=send_body)
             return
         wait = (
             None if retry_at is None else max(1, math.ceil((retry_at - self._server().builder.now()).total_seconds()))
@@ -282,10 +314,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _write(self, api: threads.Threads, origin: str | None, write: re.Match[str] | None) -> dict[str, object]:
         """Check that a write comes from the site's own page, read its JSON, and do it."""
-        if self.headers.get(WRITE_HEADER) != WRITE_HEADER_VALUE:
-            raise _ApiError(HTTPStatus.FORBIDDEN, f"a write needs the header {WRITE_HEADER}: {WRITE_HEADER_VALUE}")
-        if origin is None or self.headers.get("Origin") != origin:
-            raise _ApiError(HTTPStatus.FORBIDDEN, "writes are taken only from the site's own pages")
+        self._check_writer(origin)
         document = self._read_json()
         if write is None:
             new = threads.NewThread(**{field.name: _text(document, field.name) for field in fields(threads.NewThread)})
@@ -295,25 +324,61 @@ class _Handler(BaseHTTPRequestHandler):
             return message_document(api.add_message(number, _text(document, "body")))
         return thread_document(api.close(number))
 
+    def _add_file(self, api: threads.Threads, origin: str | None) -> dict[str, object]:
+        """``POST /api/files``: keep the file the body holds, sent as its type; answer its name and address."""
+        self._check_writer(origin)
+        sent_as = self.headers.get("Content-Type") or ""
+        kind = attachments.kind_of(sent_as)
+        if kind is None:
+            raise _ApiError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, attachments.not_taken(sent_as))
+        name = api.add_file(kind, self._read_body(attachments.FILE_BYTES, attachments.TOO_LARGE))
+        return {"name": name, "url": attachments.url(name)}
+
+    def _check_writer(self, origin: str | None) -> None:
+        """Refuse a write that doesn't come from the site's own page."""
+        if self.headers.get(WRITE_HEADER) != WRITE_HEADER_VALUE:
+            raise _ApiError(HTTPStatus.FORBIDDEN, f"a write needs the header {WRITE_HEADER}: {WRITE_HEADER_VALUE}")
+        if origin is None or self.headers.get("Origin") != origin:
+            raise _ApiError(HTTPStatus.FORBIDDEN, "writes are taken only from the site's own pages")
+
+    def _read_body(self, most: int, too_large: str) -> bytes:
+        """The request's body, at most ``most`` bytes, sent with its length; ``too_large`` refuses a longer one."""
+        length = self.headers.get("Content-Length")
+        if length is None or not (length.isascii() and length.isdigit()) or self.headers.get("Transfer-Encoding"):
+            raise _ApiError(HTTPStatus.LENGTH_REQUIRED, "send the request with its Content-Length")
+        if len(length) > len(str(most)) or int(length) > most:
+            raise _ApiError(HTTPStatus.CONTENT_TOO_LARGE, too_large)
+        try:
+            return self.rfile.read(int(length))
+        except TimeoutError:
+            raise _ApiError(HTTPStatus.REQUEST_TIMEOUT, "the request's body stopped arriving: send it whole") from None
+
     def _read_json(self) -> dict[str, object]:
         """The request's body: a JSON object of at most ``REQUEST_BYTES``."""
         kind = (self.headers.get("Content-Type") or "").partition(";")[0].strip().lower()
         if kind != JSON:
             raise _ApiError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"send the request as {JSON}")
-        length = self.headers.get("Content-Length")
-        if length is None or not (length.isascii() and length.isdigit()) or self.headers.get("Transfer-Encoding"):
-            raise _ApiError(HTTPStatus.LENGTH_REQUIRED, "send the request with its Content-Length")
-        if len(length) > len(str(REQUEST_BYTES)) or int(length) > REQUEST_BYTES:
-            raise _ApiError(HTTPStatus.CONTENT_TOO_LARGE, f"the request is over {REQUEST_BYTES // 1024} KB")
+        body = self._read_body(REQUEST_BYTES, f"the request is over {REQUEST_BYTES // 1024} KB")
         try:
-            document = json.loads(self.rfile.read(int(length)))
-        except TimeoutError:
-            raise _ApiError(HTTPStatus.REQUEST_TIMEOUT, "the request's body stopped arriving: send it whole") from None
+            document = json.loads(body)
         except ValueError:
             raise _ApiError(HTTPStatus.BAD_REQUEST, "the request isn't JSON") from None
         if not isinstance(document, dict):
             raise _ApiError(HTTPStatus.BAD_REQUEST, "the request must be a JSON object")
         return document
+
+    def _send_file(self, file: _File, *, send_body: bool) -> None:
+        """Send a file: an image to be shown; any other kind only as a download. Nothing in it may run."""
+        shown = "inline" if file.kind.shown else "attachment"
+        headers = {"Content-Disposition": f'{shown}; filename="{file.name}"', "Content-Security-Policy": "sandbox"}
+        self._send(
+            HTTPStatus.OK,
+            file.kind.media_type,
+            file.data,
+            send_body=send_body,
+            etag=_file_tag(file.name),
+            headers=headers,
+        )
 
     def _send_json(
         self, code: HTTPStatus, document: Mapping[str, object], *, send_body: bool, retry_after: int | None = None
@@ -330,6 +395,7 @@ class _Handler(BaseHTTPRequestHandler):
         location: str | None = None,
         retry_after: int | None = None,
         etag: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         self.send_response(code)
         self.send_header("Content-Type", f"{kind}; charset=utf-8" if _TEXT_TYPES.fullmatch(kind) else kind)
@@ -340,6 +406,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Retry-After", str(retry_after))
         if etag is not None:
             self.send_header("ETag", etag)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -351,6 +419,11 @@ def _matches(if_none_match: str | None, etag: str) -> bool:
     """Whether a request's ``If-None-Match`` names the file's tag, or any (``*``); weak tags compare by value."""
     tags = {tag.strip().removeprefix("W/") for tag in (if_none_match or "").split(",")}
     return etag in tags or "*" in tags
+
+
+def _file_tag(name: str) -> str:
+    """A file's ``ETag``: its name, which is its contents' hash."""
+    return f'"{name}"'
 
 
 def _note_threads(api: threads.Threads, query: str) -> dict[str, object]:
@@ -471,7 +544,7 @@ def serve(*, data: Path, host: str, port: int, env: Mapping[str, str]) -> None:
     clone = git_repo.Clone(data / build_loop.REPO_DIR, url, token, env)
     builder = build_loop.Builder(data, clone, load_manifest())
     forge, origin, threads_off = _forge(url, env.get(SITE_URL_ENV, ""), token)
-    api = None if forge is None else threads.Threads(forge, builder.served, builder.now)
+    api = None if forge is None else threads.Threads(forge, builder.served, builder.now, data / FILES_DIR)
     try:
         server = make_server(builder, host, port, api=api, origin=origin, threads_off=threads_off)
     except OSError as problem:

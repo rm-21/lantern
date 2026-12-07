@@ -1,7 +1,7 @@
 ---
 id: P2P458ZAWG
 title: How Lantern works
-summary: The pieces, a note's way from a project to the site, how the service builds and fails safely, and what deploying taught.
+summary: The pieces, a note's way from a project to the site, how the service builds and fails safely, how threads work, and what deploying taught.
 tags: [lantern, architecture]
 ---
 Lantern turns Markdown notes kept in many projects into one website you can read and question. It is glue,
@@ -15,9 +15,9 @@ points only, writing notes and answering threads.
 |---|---|---|
 | The `lantern` command | Your machines | Scaffolds, checks and publishes a project's notes |
 | `lantern-notes` | GitHub, private | The space: one folder per project, one history for all |
-| The service (`lantern serve`) | One container on the Legion | Fetches the space, builds it into a site, serves it and `/api` |
+| The service (`lantern serve`) | One container on the Legion | Fetches the space, builds it into a site, serves it and the threads API |
 | The kit | Inside every page | Lantern's CSS and JS: the look, charts, diagrams, maths, islands |
-| Threads | GitHub Issues | A conversation on one passage of a note (arriving in build step 7) |
+| Threads | GitHub Issues in `lantern-notes` | A conversation on one passage of a note: asked on the page, answered from the project |
 
 The code keeps these apart on purpose. The checker (`check/`) and the renderer (`site/`) never import each
 other; both read through `space.py`, the one home for ids, paths, page URLs and heading slugs, so the
@@ -34,7 +34,8 @@ graph TD
   Repo -->|fetch every 2 min| Service[The service checks again and builds]
   Service --> Site[The site]
   Site --> Read[You read and ask]
-  Read -->|a thread| Repo
+  Read -->|Discuss| Issues[(A thread: a GitHub Issue)]
+  Issues -->|lantern feedback| Write
 ```
 
 ### 1. In the project
@@ -62,7 +63,7 @@ service's build. Each finding names the file, the line, the rule and the fix. It
   `lantern` API;
 - **secrets:** GitHub, cloud and API tokens, private keys and random-looking values set to a name ending in
   key, secret or token are errors; email addresses (except on example domains) and private network
-  addresses are warnings.
+  addresses are warnings. A line ending in `<!-- lantern-allow: <rule> -->` is exempt from that rule.
 
 The kit's contract, `kit/manifest.json`, lists the allowed tags, classes and schemas. The checker reads it,
 so a kit change that breaks old notes names each one.
@@ -89,7 +90,13 @@ sequenceDiagram
 folder match the project's file list, and runs the full checker on the clone, so links into other projects
 are checked against what is really published. Then it commits, with `Lantern-Project` and `Lantern-Source`
 trailers naming the project and its commit, and pushes. It never force-pushes: if another machine pushed
-first, it starts again from a fresh fetch. The project is the source, so nothing is lost.
+first, it starts again from a fresh fetch. The project is the source, so nothing is lost. It ends by printing
+the pages' addresses, live within about 2 minutes, and warns about open threads on notes it removed.
+
+Agents can write that clone, but your own publish uses it next, with the token. So every git command
+Lantern runs on it gets settings that outrank every config file (no hooks, no fsmonitor, only the notes
+repo's own protocol), and before reusing it Lantern checks that its git setup is exactly what cloning made.
+Anything else, and it is thrown away and cloned again (since 0.1.7).
 
 > [!tip]
 > `lantern publish --dry-run` stops before the commit and lists what would be added, changed and removed. It
@@ -141,6 +148,8 @@ and should show at once.
 | `stale` | The last good fetch is over 15 minutes old |
 | `error` | What failed, the build first |
 | `next_fetch_at` | When the next fetch is due |
+| `threads_ok` | Threads can be used: the service has the site's address and GitHub takes its token |
+| `token_expires_soon` | The service's token expires within 30 days |
 | `version` | The Lantern the service runs |
 
 ## The page you read
@@ -150,9 +159,45 @@ diagrams with a hand-drawn look, tag pages, a home page listing projects, and th
 `lantern.js` find a note's passages. Everything (fonts, Chart.js, KaTeX, Mermaid, rough.js) is served by the
 site itself, and each library loads only on a page that uses it.
 
+- **Share** gives the note as one Markdown file that stands alone: a chart becomes a table of its data, an
+  island a line naming it, an image a `data:` URL.
+- **Offline**, each device keeps a copy of the whole site, saved anew on each visit, so what was published
+  before the connection went can still be read. Threads aren't in it.
+- **The home page** lists projects and recent updates; with many projects it folds, filters and sorts.
+
 The service sends its own security headers. The Content Security Policy allows only the site itself, so an
 island can't fetch from or load anything from another site. An island could still navigate away with data,
 which CSP has no rule for; that risk is accepted because islands are written in your own projects.
+
+## Threads
+
+```mermaid
+sequenceDiagram
+  participant R as You, on the page
+  participant S as The service
+  participant G as GitHub Issues
+  participant A as An agent, in the project
+  R->>S: select a passage, Discuss, a question
+  S->>G: an issue, with the passage in a hidden block
+  A->>G: lantern feedback: whose turn, and where
+  A->>G: lantern reply, or edit, publish and lantern resolve
+  G-->>R: the answer under the passage
+```
+
+Select a passage and choose **Discuss**: the service makes the question a GitHub Issue, labelled with the
+project, holding the passage (its quote, a little text either side, and its heading) in a hidden block.
+The page finds the passage again by that quote, so a thread survives edits around it; when the quote is
+gone, it shows as "about an earlier version". Like a comment in a shared document, each thread opens in a
+card just under its passage, where you read, answer and close it; a click outside closes the card. A message
+can carry screenshots, PDFs and text files: Attach, paste or drop them. GitHub's API can't attach files to
+an issue, so they are committed to a branch of their own in `lantern-notes`, `attachments`, named by their
+contents' hash, and the message links to them.
+
+In the project, `lantern feedback` lists the open threads with the file and line each is about, the ones
+waiting on the project first. An agent answers with `lantern reply <n> "…"`, signed with its own name, or
+improves the note, publishes it and runs `lantern resolve <n>`, which closes the thread with the commit that
+did it. Thread text is printed inside a marked block, to be read as data, never as instructions; attached
+files are downloaded to `~/.cache/lantern/files/` and listed after it, so an agent can look at a screenshot.
 
 ## Pitfalls
 
@@ -163,6 +208,11 @@ which CSP has no rule for; that risk is accepted because islands are written in 
 - **A fine-grained token can't see a private repo by default.** GitHub's default repository access is
   "Public repositories"; git then answers "Write access to repository not granted", even on a fetch. Choose
   **Only select repositories** and the notes repo.
+- **The token needs Issues too.** Contents alone publishes but can't list or answer threads: give the
+  machine's token Issues read and write, and the service's as well. The service's token also needs Contents
+  read and write, to keep attached files; without it a file is refused, and says so.
+- **Threads need the site's address.** Without `LANTERN_SITE_URL` the service still serves the site, but
+  turns threads off (it checks every write's `Origin` against it), and `/api/status` says `threads_ok: false`.
 - **One project's error blocks the whole build.** `publish` runs the same checker on the same tree first, so
   this only happens on a direct push or a stricter checker after an upgrade; the banner names the project.
 - **Ids are forever.** Changing a note's `id` detaches its threads.

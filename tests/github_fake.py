@@ -1,10 +1,11 @@
-"""A stand-in for GitHub's REST API, on 127.0.0.1: the issues, comments and labels of one repo (DESIGN.md §13).
+"""A stand-in for GitHub's REST API, on 127.0.0.1: the issues, comments, labels and files of one repo (DESIGN.md §13).
 
 It answers only the calls ``forge/github.py`` makes, in the shapes GitHub documents, and records each
 request, so tests see what was sent; it ignores ``state`` and ``sort`` on the issue list. ``refuse``
 makes the next matching requests fail as GitHub would.
 """
 
+import base64
 import json
 import re
 import threading
@@ -51,6 +52,10 @@ class FakeGitHub:
         self.issues: dict[int, dict[str, object]] = {}
         self.comments: dict[int, list[dict[str, object]]] = {}
         self.labels: set[str] = set()
+        self.branches: dict[str, dict[str, bytes]] = {}
+        """Each branch but main, with its files."""
+        self.media: list[str] = []
+        """The ``Accept`` header of each request."""
         self.requests: list[Request] = []
         self.refusals: list[tuple[re.Pattern[str], Refusal]] = []
         self.headers: dict[str, str] = {}
@@ -59,6 +64,7 @@ class FakeGitHub:
         """Pages this long, whatever ``per_page`` asks; None takes ``per_page``."""
         self.base = ""
         self._next_comment = 1000
+        self._trees: list[dict[str, bytes]] = []
 
     def refuse(self, pattern: str, refusal: Refusal) -> None:
         """Answer requests whose ``METHOD path`` matches ``pattern`` with ``refusal``, ``refusal.times`` times."""
@@ -141,6 +147,36 @@ class FakeGitHub:
                 return 200, self.issues[int(number)], {}
             case "GET", ["issues", number, "comments"]:
                 return self._page(request, self.comments.get(int(number), []))
+            case "GET", ["git", "ref", "heads", branch]:
+                if branch not in self.branches:
+                    return 404, {"message": "Not Found"}, {}
+                return 200, {"ref": f"refs/heads/{branch}"}, {}
+            case "POST", ["git", "trees"]:
+                files = {str(item["path"]): str(item["content"]).encode() for item in body["tree"]}
+                self._trees.append(files)
+                return 201, {"sha": f"tree{len(self._trees) - 1}"}, {}
+            case "POST", ["git", "commits"]:
+                assert body["parents"] == [], "Lantern makes only a first commit"
+                return 201, {"sha": f"commit-{body['tree']}"}, {}
+            case "POST", ["git", "refs"]:
+                branch = str(body["ref"]).removeprefix("refs/heads/")
+                if branch in self.branches:
+                    return 422, {"message": "Reference already exists"}, {}
+                self.branches[branch] = self._trees[int(str(body["sha"]).removeprefix("commit-tree"))]
+                return 201, {"ref": body["ref"]}, {}
+            case "PUT", ["contents", name]:
+                files = self.branches.get(str(body.get("branch")))
+                if files is None:
+                    return 404, {"message": "Branch not found"}, {}
+                if name in files:
+                    return 422, {"message": 'Invalid request.\n\n"sha" wasn\'t supplied.'}, {}
+                files[name] = base64.b64decode(str(body["content"]))
+                return 201, {"content": {"name": name}}, {}
+            case "GET", ["contents", name]:
+                data = self.branches.get(request.query.get("ref", ["main"])[0], {}).get(name)
+                if data is None:
+                    return 404, {"message": "Not Found"}, {}
+                return 200, data, {}
             case "POST", ["issues", number, "comments"]:
                 if int(number) not in self.issues:
                     return 404, {"message": "Not Found"}, {}
@@ -167,8 +203,9 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length)) if length else None
         request = Request(self.command, url.path, parse_qs(url.query), body, self.headers.get("Authorization"))
         github = self.server.github  # ty: ignore[missing-attribute] - always the fake's _Server
+        github.media.append(self.headers.get("Accept") or "")
         status, document, headers = github.answer(request)
-        data = json.dumps(document).encode()
+        data = document if isinstance(document, bytes) else json.dumps(document).encode()
         self.send_response(status)
         for name, value in {**github.headers, **headers}.items():
             self.send_header(name, value)
@@ -184,6 +221,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._handle()
 
     def do_PATCH(self) -> None:
+        self._handle()
+
+    def do_PUT(self) -> None:
         self._handle()
 
     def log_message(self, format: str, *args: object) -> None:

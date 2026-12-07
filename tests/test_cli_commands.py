@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 from github_fake import REPO, TOKEN, FakeGitHub, Refusal, running
-from helpers import NOTE_ID, git, note, write
+from helpers import NOTE_ID, PNG, PNG_NAME, git, note, write
 
 from lantern import auth, cli, config, improve, settings
 from lantern.cli import Exit, main
 from lantern.forge import github
-from lantern.forge.base import Closure, ThreadMeta
+from lantern.forge.base import READER, Closure, ThreadMeta
 
 CONFIG = "version: 1\nproject_id: 7Q2MX9KD4T\nname: orbit\ntitle: Orbit\nsummary: Trading research.\nroot: docs\n"
 
@@ -300,6 +300,22 @@ def test_feedback_lists_the_projects_open_threads_at_their_source_lines(
     code, out, _ = run(["feedback", "--json"], project)
     document = json.loads(out)
     assert (code, document["v"], document["threads"][0]["source"]) == (Exit.OK, 1, "docs/fetching/limits.md")
+
+
+def test_feedback_downloads_the_files_a_thread_links_to_into_the_cache(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path
+) -> None:
+    _, forge = threads_on
+    forge.add_file(PNG_NAME, PNG)
+    number = asked(forge)
+    forge.add_message(number, f"See ![shot](/api/files/{PNG_NAME})", READER)
+    kept = settings.cache_dir() / improve.FILES_DIR / PNG_NAME
+    code, out, _ = run(["feedback"], project)
+    assert (code, kept.read_bytes()) == (Exit.OK, PNG)
+    assert f"  file: {kept}\n" in out
+    code, out, _ = run(["feedback", "--json"], project)
+    [message] = [message for message in json.loads(out)["threads"][0]["messages"] if message["files"]]
+    assert message["files"] == [{"name": PNG_NAME, "path": str(kept)}]
 
 
 def test_feedback_for_every_project_runs_outside_one(

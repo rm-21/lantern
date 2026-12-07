@@ -1,4 +1,4 @@
-"""The kit's own files: the vendored libraries, the tab icon and the thread panel, and the gallery (DESIGN.md §7.1)."""
+"""The kit's own files: the vendored libraries, the tab icon and the thread card, and the gallery (DESIGN.md §7.1)."""
 
 import hashlib
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from helpers import GALLERY, note, project_file, write
 
-from lantern import chart
+from lantern import attachments, chart
 from lantern.check import check, errors, folder_tree, load_manifest
 from lantern.forge.base import READER
 from lantern.service import threads
@@ -92,7 +92,24 @@ def test_the_gallery_passes_the_checker_like_any_note(tmp_path: Path) -> None:
     assert sorted(types) == sorted(kinds)  # one of each
 
 
-def test_the_panel_knows_the_services_passage_limit_and_reader() -> None:
+def test_the_card_takes_the_kinds_of_file_the_service_takes() -> None:
+    source = (KIT / "threads.js").read_text(encoding="utf-8")
+    assert f"const FILE_BYTES = {attachments.FILE_BYTES // (1024 * 1024)} * 1024 * 1024;" in source
+    by_extension = dict(re.findall(r'(\w+): "([\w/+.-]+)"', re.findall(r"const FILE_TYPES = (\{.*?\});", source)[0]))
+    assert set(by_extension.values()) == {kind.media_type for kind in attachments.KINDS}
+    assert all(by_extension[kind.extension] == kind.media_type for kind in attachments.KINDS)
+    images = re.findall(r'"([\w/]+)"', re.findall(r"const IMAGES = new Set\((\[.*?\])\)", source)[0])
+    assert images == [kind.media_type for kind in attachments.KINDS if kind.shown]
+
+
+def test_the_card_is_a_sheet_at_the_width_the_stylesheet_makes_it_one() -> None:
+    [phone] = re.findall(
+        r'const PHONE = "(\(max-width: [\d.]+em\))";', (KIT / "threads.js").read_text(encoding="utf-8")
+    )
+    assert f"@media {phone} {{" in (KIT / "lantern.css").read_text(encoding="utf-8")
+
+
+def test_the_card_knows_the_services_passage_limit_and_reader() -> None:
     source = (KIT / "threads.js").read_text(encoding="utf-8")
     assert f"const PASSAGE_CHARS = {threads.PASSAGE_CHARS};" in source
     assert f'const READER = "{READER}";' in source

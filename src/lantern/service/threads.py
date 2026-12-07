@@ -5,7 +5,8 @@ makes that project's entry due again, kept to read while the forge is out. While
 rate-limited no call is made until it allows calls again, and pages read what is cached. Every
 forge failure other than a missing thread becomes :class:`UnavailableError`, saying why, and
 ``health`` reports it for ``/api/status``. A write counts towards the limits once it passes the
-checks, whatever the forge then says.
+checks, whatever the forge then says. Files attached to threads are kept by the forge too, and a copy
+of each, read or sent, in a folder of the service's own: named by their contents, they never change.
 
 Beside the requests, :func:`maintain` sets the forge up and exports every thread once a day, keeping
 ``BACKUP_DAYS`` of exports: the forge holds the only live copy.
@@ -20,7 +21,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from lantern import auth, space
+from lantern import attachments, auth, space
 from lantern.forge.base import (
     READER,
     AuthFailedError,
@@ -48,6 +49,8 @@ WRITE_LIMITS = ((timedelta(minutes=1), 20, "a minute"), (timedelta(days=1), 200,
 """How many writes each span of time allows, with the span's name for messages."""
 TOKEN_WARNING = timedelta(days=30)
 """How long before the token expires ``/api/status`` starts flagging it."""
+FILES_REFUSED = "GitHub refused the service's token for files (expired, or lacking Contents read and write)"
+"""Why a file wasn't kept, when GitHub refuses the token: keeping files takes more than threads do."""
 CLOSED_ON_THE_PAGE = Closure(how="done")
 """How a thread closed with **Done** on the page is closed."""
 BACKUP_DAYS = 30
@@ -84,6 +87,10 @@ class NoSuchNoteError(ThreadsError):
 
 class NoSuchThreadError(ThreadsError):
     """No Lantern thread has that number."""
+
+
+class NoSuchFileError(ThreadsError):
+    """No file attached to a thread has that name."""
 
 
 class TooManyWritesError(ThreadsError):
@@ -135,15 +142,17 @@ class Health:
 class Threads:
     """The threads API's rules, over a forge; safe to call from many request threads at once."""
 
-    def __init__(self, forge: Forge, served: Callable[[], Served | None], clock: Clock) -> None:
+    def __init__(self, forge: Forge, served: Callable[[], Served | None], clock: Clock, files: Path) -> None:
         """Nothing is asked of the forge until a request needs it.
 
         Args:
             forge: Where threads are stored.
             served: Gives the build being served, whose note index requests are checked against.
             clock: Gives the time, in UTC.
+            files: The folder of the copies of attached files; made when the first is kept.
         """
         self._forge = forge
+        self._files = files
         self._served = served
         self._now = clock
         self._lock = threading.Lock()
@@ -252,6 +261,56 @@ class Threads:
         finally:
             self._expire(thread.meta.project)
 
+    def add_file(self, kind: attachments.Kind, data: bytes) -> str:
+        """Keep a file of a kind taken, to attach to a message, and give its name (:mod:`lantern.attachments`).
+
+        Raises:
+            InvalidRequestError: The file is empty, too large, or not of its kind.
+            TooManyWritesError: A write limit is reached.
+            UnavailableError: The forge can't be used.
+        """
+        try:
+            name = attachments.name_of(kind, data)
+        except attachments.FileRefusedError as problem:
+            raise InvalidRequestError(str(problem)) from None
+        self._take_write()
+        self._call(lambda: self._forge.add_file(name, data), refused=FILES_REFUSED)
+        self._keep(name, data)
+        return name
+
+    def file(self, name: str) -> tuple[attachments.Kind, bytes]:
+        """A file attached to a thread, with its kind: the copy kept, else the forge's, kept from then on.
+
+        Raises:
+            NoSuchFileError: No file has that name.
+            UnavailableError: The forge can't be used, or gave other contents than the name says.
+        """
+        kind = attachments.kind_named(name)
+        if kind is None:
+            raise NoSuchFileError(f"no file {name}: a file's name is its SHA-256, then its extension")
+        try:
+            kept = (self._files / name).read_bytes()
+        except OSError:
+            kept = None  # none kept, or the copy can't be read: GitHub has the file
+        if kept is not None and attachments.matches(name, kept):
+            return kind, kept
+        data = self._call(lambda: self._forge.file(name), missing=NoSuchFileError)
+        if not attachments.matches(name, data):
+            raise self._failed(
+                UnavailableError(
+                    f"GitHub gave other contents for the file {name}: it was changed there; attach the file again"
+                )
+            )
+        self._keep(name, data)
+        return kind, data
+
+    def _keep(self, name: str, data: bytes) -> None:
+        """Keep a copy of a file, to serve it without asking GitHub; a copy that can't be written is only logged."""
+        try:
+            attachments.keep(self._files, name, data)
+        except OSError as problem:
+            _log.warning("couldn't keep a copy of the file %s in %s: %s", name, self._files, problem)
+
     def health(self) -> Health:
         """Whether threads work, and when the token expires; the forge is asked at most once per ``CACHE_FOR``."""
         now = self._now()
@@ -314,8 +373,16 @@ class Threads:
                 self._cache[project] = (stale, cached[1])
             self._generation[project] = self._generation.get(project, 0) + 1
 
-    def _call[T](self, call: Callable[[], T]) -> T:
-        """Call the forge, unless it is rate-limited; record how it went, and turn its errors into ours."""
+    def _call[T](
+        self,
+        call: Callable[[], T],
+        missing: type[ThreadsError] = NoSuchThreadError,
+        refused: str = "GitHub refused the service's token (expired, or lacking a permission)",
+    ) -> T:
+        """Call the forge, unless it is rate-limited; record how it went, and turn its errors into ours.
+
+        A thread or file the forge hasn't becomes ``missing``; a refused token is said as ``refused``, then the fix.
+        """
         now = self._now()
         with self._lock:
             blocked_until = self._blocked_until
@@ -325,16 +392,13 @@ class Threads:
             result = call()
         except NotFoundError as problem:
             self._record(None)
-            raise NoSuchThreadError(str(problem)) from None
+            raise missing(str(problem)) from None
         except RateLimitedError as problem:
             with self._lock:
                 self._blocked_until = problem.retry_at
             raise self._failed(UnavailableError(_rate_limited(problem.retry_at), problem.retry_at)) from None
         except AuthFailedError:
-            refused = (
-                f"GitHub refused the service's token (expired, or lacking a permission): {auth.service_token_fix()}"
-            )
-            raise self._failed(UnavailableError(refused)) from None
+            raise self._failed(UnavailableError(f"{refused}: {auth.service_token_fix()}")) from None
         except ForgeError as problem:
             raise self._failed(UnavailableError(f"GitHub can't be reached: {problem}")) from None
         self._record(None)

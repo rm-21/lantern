@@ -52,7 +52,8 @@ short; sharpen a rule rather than adding a second one.
   flag) goes in a `finally` or on every exit path, so a failure in any step still does it.
 - After a rename, split or merge, search code, tests, comments and docs for the old name, the words it
   implied, and every comment or summary that pointed at the old shape, and update them in the same
-  change.
+  change: that includes the old name inside other names (CSS classes and custom properties, element
+  ids, local variables, test names and fixtures), searched as a substring, not as a word.
 - A restyle of a third-party component is tested over every variant the library has, enumerated from
   the library rather than from the ones in hand: each kind it draws, its hover and focus states, and
   its pseudo-elements.

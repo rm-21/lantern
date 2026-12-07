@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from helpers import NOTE_ID, SERVICE_START, Clock, FakeForge
+from helpers import KIND, NOTE_ID, PNG, PNG_NAME, SERVICE_START, Clock, FakeForge
 
 from lantern.forge.base import READER, AuthFailedError, Closure, ForgeError, NotFoundError, RateLimitedError
 from lantern.service import threads
@@ -20,7 +20,7 @@ COMMIT = "abc123"
 
 
 class Setup:
-    def __init__(self) -> None:
+    def __init__(self, tmp_path: Path) -> None:
         self.clock = Clock()
         self.forge = FakeForge(self.clock)
         self.served: Served | None = Served(
@@ -31,12 +31,13 @@ class Setup:
                 "moon/01JF3K8V2P": NoteEntry("moon/c", "moon/c.md"),
             },
         )
-        self.threads = Threads(self.forge, lambda: self.served, self.clock)
+        self.files = tmp_path / "files"
+        self.threads = Threads(self.forge, lambda: self.served, self.clock, self.files)
 
 
 @pytest.fixture
-def s() -> Setup:
-    return Setup()
+def s(tmp_path: Path) -> Setup:
+    return Setup(tmp_path)
 
 
 def new(**changes: str) -> NewThread:
@@ -604,3 +605,92 @@ def test_upkeep_survives_an_unexpected_error(
     assert stop.waits == [threads.UPKEEP_SECONDS, threads.UPKEEP_SECONDS]
     assert caplog.text.count("threads upkeep failed unexpectedly") == 2
     assert "KeyError" in caplog.text
+
+
+# ── files attached to threads ────────────────────────────────────────────────
+
+
+def test_a_file_is_kept_by_the_forge_and_copied(s: Setup) -> None:
+    assert s.threads.add_file(KIND["png"], PNG) == PNG_NAME
+    assert s.forge.files == {PNG_NAME: PNG}
+    assert (s.files / PNG_NAME).read_bytes() == PNG
+    assert [path.name for path in s.files.iterdir()] == [PNG_NAME]  # no partial file left
+
+
+@pytest.mark.parametrize(
+    ("data", "said"),
+    [
+        pytest.param(b"GIF89a", "the file isn't image/png, as it was sent", id="not its kind"),
+        pytest.param(b"", "the file is empty", id="empty"),
+    ],
+)
+def test_a_file_not_taken_is_refused_before_it_counts(s: Setup, data: bytes, said: str) -> None:
+    with pytest.raises(threads.InvalidRequestError, match=said):
+        s.threads.add_file(KIND["png"], data)
+    assert s.forge.calls == []
+    assert len(s.threads._writes) == 0
+
+
+def test_a_file_counts_as_a_write(s: Setup) -> None:
+    for _ in range(20):
+        s.threads.add_file(KIND["txt"], b"log")
+    with pytest.raises(threads.TooManyWritesError):
+        s.threads.add_file(KIND["png"], PNG)
+
+
+def test_a_token_that_cant_keep_files_is_told_what_it_needs(s: Setup) -> None:
+    s.forge.fail = AuthFailedError("Resource not accessible")
+    with pytest.raises(threads.UnavailableError, match=r"for files \(expired, or lacking Contents read and write\): "):
+        s.threads.add_file(KIND["png"], PNG)
+    assert not (s.files / PNG_NAME).exists()
+
+
+def test_a_file_is_read_from_its_copy_without_the_forge(s: Setup) -> None:
+    s.threads.add_file(KIND["png"], PNG)
+    s.forge.calls.clear()
+    kind, data = s.threads.file(PNG_NAME)
+    assert (kind.media_type, data) == ("image/png", PNG)
+    assert s.forge.calls == []
+
+
+def test_a_file_without_a_copy_is_read_from_the_forge_and_copied(s: Setup) -> None:
+    s.forge.files[PNG_NAME] = PNG
+    assert s.threads.file(PNG_NAME)[1] == PNG
+    assert s.threads.file(PNG_NAME)[1] == PNG
+    assert s.forge.calls == ["file"]
+    assert (s.files / PNG_NAME).read_bytes() == PNG
+
+
+@pytest.mark.parametrize("name", [PNG_NAME, "../secret.png", f"{'a' * 64}.svg"])
+def test_a_file_no_one_kept_is_not_found(s: Setup, name: str) -> None:
+    with pytest.raises(threads.NoSuchFileError):
+        s.threads.file(name)
+
+
+def test_a_copy_that_cant_be_read_or_isnt_the_file_is_read_again_from_the_forge(s: Setup) -> None:
+    s.forge.files[PNG_NAME] = PNG
+    s.files.mkdir()
+    (s.files / PNG_NAME).write_bytes(PNG + b"cut")
+    assert s.threads.file(PNG_NAME)[1] == PNG
+    assert (s.files / PNG_NAME).read_bytes() == PNG  # the copy mended
+    (s.files / PNG_NAME).unlink()
+    (s.files / PNG_NAME).mkdir()  # a copy that can't be read
+    assert s.threads.file(PNG_NAME)[1] == PNG
+    assert s.forge.calls == ["file", "file"]
+
+
+def test_a_file_kept_by_the_forge_is_taken_though_its_copy_cant_be_written(
+    s: Setup, caplog: pytest.LogCaptureFixture
+) -> None:
+    s.files.parent.mkdir(parents=True, exist_ok=True)
+    s.files.write_text("not a folder")
+    assert s.threads.add_file(KIND["png"], PNG) == PNG_NAME
+    assert s.forge.files == {PNG_NAME: PNG}
+    assert f"couldn't keep a copy of the file {PNG_NAME}" in caplog.text
+
+
+def test_a_file_whose_contents_dont_match_its_name_is_not_served_or_copied(s: Setup) -> None:
+    s.forge.files[PNG_NAME] = PNG + b"changed"
+    with pytest.raises(threads.UnavailableError, match="GitHub gave other contents for the file"):
+        s.threads.file(PNG_NAME)
+    assert not s.files.exists()

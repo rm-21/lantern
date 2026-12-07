@@ -12,6 +12,10 @@ from pathlib import Path
 import pytest
 from helpers import (
     NOTE_ID,
+    PDF,
+    PDF_NAME,
+    PNG,
+    PNG_NAME,
     SERVICE_START,
     Clock,
     FakeForge,
@@ -23,6 +27,7 @@ from helpers import (
     write,
 )
 
+from lantern import attachments
 from lantern.forge.base import AuthFailedError, Closure, ForgeError, RateLimitedError, Thread, ThreadMeta
 from lantern.service import app, build_loop, threads
 from lantern.service.build_loop import Builder
@@ -832,3 +837,102 @@ def test_a_thread_document_keeps_every_field_of_its_passage() -> None:
     document = app.thread_document(Thread(7, meta, ()))
     assert len(document) == len(fields(ThreadMeta)) + 4  # no passage field shares a name with the thread's own
     assert all(document[field.name] == getattr(meta, field.name) for field in fields(ThreadMeta))
+
+
+# ── files attached to threads ────────────────────────────────────────────────
+
+
+def raw(
+    client: Client, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None
+) -> tuple[int, dict[str, str], bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", client.port, timeout=5)
+    connection.request(method, path, body, headers or {})
+    response = connection.getresponse()
+    answer = (response.status, dict(response.getheaders()), response.read())
+    connection.close()
+    return answer
+
+
+def upload(client: Client, data: bytes, kind: str, headers: dict[str, str] | None = None) -> Reply:
+    return client.request("POST", "/api/files", data, {**WRITE, "Content-Type": kind, **(headers or {})})
+
+
+def test_a_file_sent_is_kept_and_served_back(api: Client) -> None:
+    response = upload(api, PNG, "image/png")
+    assert response.status == 200
+    assert api.json(response) == {"name": PNG_NAME, "url": f"/api/files/{PNG_NAME}"}
+    status, headers, body = raw(api, "GET", f"/api/files/{PNG_NAME}")
+    assert (status, body) == (200, PNG)
+    assert headers["Content-Type"] == "image/png"
+    assert headers["Content-Disposition"] == f'inline; filename="{PNG_NAME}"'
+    assert headers["ETag"] == f'"{PNG_NAME}"'
+    assert headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_a_file_that_isnt_an_image_only_downloads_and_nothing_in_it_runs(api: Client) -> None:
+    upload(api, PDF, "application/pdf")
+    status, headers, _ = raw(api, "GET", f"/api/files/{PDF_NAME}")
+    assert status == 200
+    assert headers["Content-Disposition"] == f'attachment; filename="{PDF_NAME}"'
+    connection = http.client.HTTPConnection("127.0.0.1", api.port, timeout=5)
+    connection.request("GET", f"/api/files/{PDF_NAME}")
+    policies = connection.getresponse().headers.get_all("Content-Security-Policy") or []
+    connection.close()
+    assert "sandbox" in policies
+
+
+def test_a_file_the_browser_has_is_a_304(api: Client) -> None:
+    status, headers, body = raw(api, "GET", f"/api/files/{PNG_NAME}", headers={"If-None-Match": f'"{PNG_NAME}"'})
+    assert (status, body) == (304, b"")
+    assert headers["ETag"] == f'"{PNG_NAME}"'
+    assert api.forge.calls == []
+
+
+def test_a_file_the_browser_has_another_of_is_sent_and_head_sends_no_body(api: Client) -> None:
+    upload(api, PNG, "image/png")
+    status, _, body = raw(api, "GET", f"/api/files/{PNG_NAME}", headers={"If-None-Match": f'"{PDF_NAME}"'})
+    assert (status, body) == (200, PNG)
+    status, headers, body = raw(api, "HEAD", f"/api/files/{PNG_NAME}")
+    assert (status, body, headers["Content-Length"]) == (200, b"", str(len(PNG)))
+
+
+@pytest.mark.parametrize("name", [PNG_NAME, "../index.html", f"{'a' * 64}.svg", ""])
+def test_a_file_never_kept_is_not_found(api: Client, name: str) -> None:
+    response = api.get(f"/api/files/{name}")
+    assert response.status == 404
+    assert "error" in api.json(response)
+
+
+def test_a_file_from_anywhere_but_the_site_is_refused(api: Client) -> None:
+    response = upload(api, PNG, "image/png", {"Origin": "https://evil.example.com"})
+    assert response.status == 403
+    assert api.forge.calls == []
+
+
+@pytest.mark.parametrize("kind", ["image/svg+xml", "text/html", ""])
+def test_a_file_of_a_kind_not_taken_is_refused(api: Client, kind: str) -> None:
+    response = upload(api, b"<svg/>", kind)
+    assert response.status == 415
+    assert api.forge.calls == []
+
+
+def test_a_file_not_of_the_kind_it_was_sent_as_is_refused(api: Client) -> None:
+    response = upload(api, PDF, "image/png")
+    assert response.status == 400
+    assert str(api.json(response)["error"]).startswith("the file isn't image/png, as it was sent")
+
+
+def test_a_file_over_the_limit_is_refused_unread(api: Client) -> None:
+    connection = http.client.HTTPConnection("127.0.0.1", api.port, timeout=5)
+    connection.putrequest("POST", "/api/files")
+    for name, value in {
+        **WRITE,
+        "Content-Type": "text/plain",
+        "Content-Length": str(attachments.FILE_BYTES + 1),
+    }.items():
+        connection.putheader(name, value)
+    connection.endheaders()
+    response = connection.getresponse()
+    assert response.status == 413
+    assert json.loads(response.read())["error"] == "the file is over 5 MB: send a smaller one"
+    connection.close()
