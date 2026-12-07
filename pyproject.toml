@@ -1,6 +1,6 @@
 [project]
 name = "lantern"
-version = "0.1.9"
+version = "0.1.10"
 description = "A reading space for learning notes: publish Markdown notes, read them on one site, discuss any passage"
 readme = "README.md"
 requires-python = ">=3.14"

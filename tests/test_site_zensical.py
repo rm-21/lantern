@@ -413,9 +413,9 @@ def test_the_offline_names_the_scripts_use_are_the_renderers_and_the_services() 
     worker = (kit / "offline.js").read_text(encoding="utf-8")
     assert f'const LIST = "{zensical.OFFLINE_LIST}";' in worker
     assert f'const API = new URL("{API_PREFIX.lstrip("/")}", ROOT).href;' in worker
-    assert f'new URL("../../{zensical.OFFLINE_WORKER}", import.meta.url)' in (kit / "lantern.js").read_text(
-        encoding="utf-8"
-    )
+    page = (kit / "lantern.js").read_text(encoding="utf-8")
+    assert f'new URL("../../{zensical.OFFLINE_WORKER}", import.meta.url)' in page
+    assert f'new URL("../../{zensical.OFFLINE_LIST}", import.meta.url)' in page  # asked to learn the site answers again
 
 
 def test_each_note_page_offers_its_markdown_to_share(site: Path) -> None:

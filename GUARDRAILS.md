@@ -13,7 +13,9 @@ short; sharpen a rule rather than adding a second one.
   itself, so a new entry can't go untested), and the near names it must let through. A test table keeps
   each case's name beside it (`pytest.param(..., id=...)`), never in a second list. A feature with a main path and a fallback is tested along both: stub what the test
   browser or machine lacks (a platform API, the clock, a time zone) rather than testing only the path
-  it happens to take; a table of ranges is tested at each boundary. A test that something did not happen sends an input that would otherwise have made
+  it happens to take; a table of ranges is tested at each boundary. A layout rule is measured in the
+  browser on every shape of content the code can render there (empty, each kind of first element,
+  opened and closed), not only on the one it was written for. A test that something did not happen sends an input that would otherwise have made
   it happen. Prove each new test by breaking the code it covers (delete the branch, empty the table) and
   watching it fail; a test that also passes by another path proves nothing.
 - In regexes, `$` accepts a trailing newline, so validate with `fullmatch`; `\b` treats `-` as a
