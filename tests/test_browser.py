@@ -2322,6 +2322,9 @@ def test_a_site_read_once_is_read_offline_with_a_note_saying_so(site: Site, brow
         violations = Axe().run(page, context={"include": [[".lt-offline"]]}).response["violations"]
         assert violations == [], scheme
     page.context.set_offline(False)
+    # the saved home page loads from the site again, on the browser's own online event or on this one
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(page.locator(".lt-offline")).to_have_count(0)
     page.goto(f"{site.base}{NOTE_URL}")
     page.get_by_role("button", name="Threads (0)").wait_for()
     assert page.locator(".lt-offline").count() == 0
@@ -2402,28 +2405,27 @@ def test_a_page_from_the_copy_loads_from_the_site_once_it_answers_again(data: Pa
         page, _ = open_page(browser, f"{base}/", service_workers="allow")
         saved_copy(page)
         banner = page.locator(".lt-offline")
-        page.context.set_offline(True)
-        page.goto(f"{base}{GALLERY_URL}")
+        # The site out of reach by not answering, not by set_offline: the browser's own online event, when
+        # set_offline(False) fires it, would ask the site in the middle of the steps below.
+        server.hang.set()
+        page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
         banner.wait_for()
+        server.missing.add("/offline.json")  # reached, but answering an error: a proxy whose site is down
+        server.hang.clear()
         page.evaluate("window.ltSamePage = true")
-        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # back in view, still offline
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # back in view
         page.wait_for_timeout(500)
         assert page.evaluate("window.ltSamePage") is True  # the copy stays
-        page.context.set_offline(False)
+        server.missing.clear()
         page.evaluate(
             """() => {
               Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
               document.dispatchEvent(new Event('visibilitychange'));
             }"""
-        )  # the page going out of view: nothing to show, so nothing asked
+        )  # the page going out of view: nothing to show, so nothing asked, though the site would answer
         page.wait_for_timeout(500)
         assert page.evaluate("window.ltSamePage") is True
         page.evaluate("delete document.visibilityState")
-        server.missing.add("/offline.json")  # reached, but answering an error: a proxy whose site is down
-        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-        page.wait_for_timeout(500)
-        assert page.evaluate("window.ltSamePage") is True
-        server.missing.clear()
         page.evaluate("window.dispatchEvent(new Event('online'))")  # the connection is back, as the browser says
         expect(banner).to_have_count(0)
         page.get_by_role("heading", level=1).wait_for()

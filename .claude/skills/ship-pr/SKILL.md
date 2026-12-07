@@ -36,8 +36,9 @@ them, but only when each stands alone. Never pass `dangerouslyDisableSandbox`: i
      what the change does, under 72 characters; the body names the version, says why, and the main facts (counts,
      decisions with their date). End with the commit attribution lines the session gives.
 5. **Push.** `git push origin <branch>`. No `-u`: recording the upstream writes `.git/config`, which
-   the sandbox blocks, leaving an empty `.git/config.lock` behind; the branch is deleted on merge, so it
-   needs no upstream.
+   the sandbox blocks, and the branch is deleted on merge, so it needs no upstream. The empty, read-only
+   `.git/config.lock` is the sandbox's own guard against that write, made by every sandboxed command:
+   leave it; deleting it does nothing.
 6. **PR.** Write the body to a file in the scratchpad, then
    `gh pr create --base main --head <branch> --title "<title>" --body-file <file>`. The body
    lists what changed and the checks run, and ends with the PR attribution lines the session
