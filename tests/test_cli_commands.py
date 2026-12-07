@@ -1,15 +1,20 @@
-"""The commands beyond ``check``: setup, auth, init, new, publish, unpublish and serve, run as a person would."""
+"""The commands beyond ``check``, from setup to the threads ones, run as a person would."""
 
 import io
+import json
 import stat
+from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
-from helpers import git, note, write
+from github_fake import REPO, TOKEN, FakeGitHub, Refusal, running
+from helpers import NOTE_ID, git, note, write
 
-from lantern import auth, config, settings
+from lantern import auth, cli, config, improve, settings
 from lantern.cli import Exit, main
+from lantern.forge import github
+from lantern.forge.base import Closure, ThreadMeta
 
 CONFIG = "version: 1\nproject_id: 7Q2MX9KD4T\nname: orbit\ntitle: Orbit\nsummary: Trading research.\nroot: docs\n"
 
@@ -260,3 +265,168 @@ def test_serve_refuses_a_port_that_isnt_one(tmp_path: Path, port: str) -> None:
     code, _, err = run(["serve", "--port", port], tmp_path)
     assert code == Exit.ERROR
     assert "isn't a port: give a number from 0 to 65535" in err
+
+
+# ── threads: feedback, reply, resolve ───────────────────────────────────────
+
+
+@pytest.fixture
+def threads_on(
+    configured: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[FakeGitHub, github.GitHub]]:
+    """The project published, with its threads on a fake GitHub."""
+    run(["publish"], project)
+    with running() as fake:
+        forge = github.GitHub(REPO, TOKEN, api=fake.base)
+        monkeypatch.setattr(cli, "_forge", lambda machine, env: forge)
+        yield fake, forge
+
+
+def asked(forge: github.GitHub, quote: str = "Some text.", page: str = "orbit/fetching/limits") -> int:
+    meta = ThreadMeta(f"orbit/{NOTE_ID}", page, "c" * 40, "", quote, "", "")
+    return forge.create(meta, "Why?").number
+
+
+def test_feedback_lists_the_projects_open_threads_at_their_source_lines(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path
+) -> None:
+    _, forge = threads_on
+    assert run(["feedback"], project) == (Exit.OK, "no open threads\n", "")
+    number = asked(forge)
+    code, out, err = run(["feedback"], project)
+    assert (code, err) == (Exit.OK, "")
+    assert out.startswith(f"#{number} · docs/fetching/limits.md:6 · your turn · opened ")
+    assert "  │ you: Why?\n" in out
+    code, out, _ = run(["feedback", "--json"], project)
+    document = json.loads(out)
+    assert (code, document["v"], document["threads"][0]["source"]) == (Exit.OK, 1, "docs/fetching/limits.md")
+
+
+def test_feedback_for_every_project_runs_outside_one(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path, tmp_path: Path
+) -> None:
+    _, forge = threads_on
+    number = asked(forge)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    code, out, _ = run(["feedback", "--all"], elsewhere)
+    assert code == Exit.OK
+    assert out.startswith(f"#{number} · orbit/fetching/limits.md:6 · ")
+    code, _, err = run(["feedback"], elsewhere)
+    assert code == Exit.ERROR
+    assert "lantern.yaml" in err
+
+
+def test_reply_answers_as_the_speaker(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, forge = threads_on
+    number = asked(forge)
+    assert run(["reply", f"#{number}", "Because.", "--as", "me"], project) == (
+        Exit.OK,
+        f"answered #{number} as me\n",
+        "",
+    )
+    monkeypatch.setenv(improve.AGENT_ENV, "claude")
+    run(["reply", str(number), "As the agent."], project)
+    write(project, {"answer.md": "From a file.\n"})
+    run(["reply", str(number), "--file", "answer.md", "--as", "gemini"], project)
+    bodies = [comment["body"] for comment in fake.comments[number]]
+    assert bodies == [
+        "<!-- lantern author=me -->\nBecause.",
+        "<!-- lantern author=claude -->\nAs the agent.",
+        "<!-- lantern author=gemini -->\nFrom a file.\n",
+    ]
+
+
+def test_reply_to_a_closed_thread_opens_it_again(threads_on: tuple[FakeGitHub, github.GitHub], project: Path) -> None:
+    fake, forge = threads_on
+    number = asked(forge)
+    forge.close(number, Closure(how="done"))
+    said = run(["reply", str(number), "More.", "--as", "me"], project)[1]
+    assert said == f"answered #{number} as me, and opened it again\n"
+    assert fake.issues[number]["state"] == "open"
+
+
+@pytest.mark.parametrize(
+    ("args", "said"),
+    [
+        (["reply", "1"], 'give the answer as text or with --file: lantern reply 42 "…" --as <name>'),
+        (["reply", "1", "text", "--file", "a.md"], "give the answer as text or with --file, not both"),
+        (["reply", "1", "text", "--as", "two words"], "'two words' can't name who is answering"),
+        (["reply", "1", "text"], "say who is answering: --as <name>, or set $LANTERN_AGENT"),
+        (["reply", "1", "text", "--as", "you"], "'you' is the reader's name"),
+        (["reply", "1", "--file", "missing.md", "--as", "me"], "missing.md: No such file or directory"),
+        (
+            ["reply", "1", "--file", "binary.md", "--as", "me"],
+            "binary.md isn't UTF-8 text: give the answer as a Markdown file",
+        ),
+        (["reply", "9", "text", "--as", "me"], "there is no thread #9: `lantern feedback` lists them"),
+        (["reply", "x", "text"], "'x' isn't a thread's number: give it as 42 or #42"),
+        (["reply", "0", "text"], "'0' isn't a thread's number"),
+        (["resolve", "9", "--note", "why"], "there is no thread #9"),
+    ],
+)
+def test_threads_commands_say_what_is_wrong(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path, args: list[str], said: str
+) -> None:
+    asked(threads_on[1])
+    (project / "binary.md").write_bytes(b"\xff\xfe\x00")
+    code, _, err = run(args, project)
+    assert code == Exit.ERROR
+    assert said in err
+
+
+def test_resolve_closes_with_the_newest_publish_or_a_note(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path, configured: Path
+) -> None:
+    fake, forge = threads_on
+    number = asked(forge)
+    fake.issues[number]["created_at"] = "2099-01-01T00:00:00Z"  # asked after every publish
+    code, _, err = run(["resolve", str(number)], project)
+    assert code == Exit.ERROR
+    assert "orbit hasn't been published since" in err
+    fake.issues[number]["created_at"] = "2026-01-01T00:00:00Z"  # asked before the publish
+    code, out, _ = run(["resolve", str(number)], project)
+    head = git(configured, "rev-parse", "main").strip()
+    assert (code, out) == (Exit.OK, f"closed #{number}: updated in {head[:7]}, from uncommitted\n")
+    assert run(["resolve", str(number), "--note", "x"], project)[1] == (
+        f"#{number} is already closed (updated in {head[:7]}): nothing changed\n"
+    )
+    other = asked(forge)
+    assert run(["resolve", str(other), "--note", "answered"], project)[1] == f"closed #{other}: resolved: answered\n"
+
+
+def test_a_token_github_refuses_for_threads_exits_3(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path
+) -> None:
+    fake, _ = threads_on
+    fake.refuse(r"GET .*", Refusal(401, message="Bad credentials"))
+    code, _, err = run(["feedback"], project)
+    assert code == Exit.AUTH
+    assert "Bad credentials: run `lantern auth`" in err
+
+
+def test_threads_need_a_github_repo_and_a_token(configured: Path, project: Path) -> None:
+    code, _, err = run(["feedback"], project)
+    assert code == Exit.ERROR
+    assert "threads are kept on GitHub, and the notes repo" in err
+    run(["setup", "--repo", "https://github.com/owner/lantern-notes.git"], project)
+    code, _, err = run(["reply", "1", "hi", "--as", "me"], project)
+    assert (code, err) == (Exit.AUTH, "lantern: there is no token: run `lantern auth`\n")
+
+
+def test_publish_names_open_threads_on_the_notes_it_removes(
+    threads_on: tuple[FakeGitHub, github.GitHub], project: Path
+) -> None:
+    fake, forge = threads_on
+    number = asked(forge)
+    (project / "docs/fetching/limits.md").unlink()
+    code, out, _ = run(["publish", "--dry-run"], project)
+    assert code == Exit.OK
+    assert f"1 open thread on removed notes: #{number}; they stay open" in out
+    fake.refuse(r"GET .*", Refusal(500, times=5))
+    code, out, _ = run(["publish"], project)
+    assert code == Exit.OK
+    assert "couldn't check threads on the removed notes (GitHub answered 500" in out
+    assert "pushed " in out

@@ -103,16 +103,18 @@ class Client:
         return document
 
 
-def running(tmp_path: Path, remote: Path, *, with_threads: bool, origin: str | None = ORIGIN) -> Iterator[Client]:
+def running(
+    tmp_path: Path, remote: Path, *, with_threads: bool, origin: str | None = ORIGIN, threads_off: str = app.NO_FORGE
+) -> Iterator[Client]:
     clock = Clock()
     builder = service_builder(tmp_path, str(remote), fake_render, clock)
-    for port, forge in serve_app(builder, clock, with_threads=with_threads, origin=origin):
+    for port, forge in serve_app(builder, clock, with_threads=with_threads, origin=origin, threads_off=threads_off):
         yield Client(port, builder, clock, forge)
 
 
 @pytest.fixture
 def client(tmp_path: Path, remote: Path) -> Iterator[Client]:
-    """The service as ``serve`` runs it until a forge is wired in: no threads."""
+    """The service without threads, as ``serve`` runs it for a notes repo that isn't on GitHub."""
     yield from running(tmp_path, remote, with_threads=False)
 
 
@@ -371,6 +373,50 @@ def test_serve_names_a_port_it_cant_listen_on(tmp_path: Path, monkeypatch: pytes
             app.serve(data=tmp_path, host="127.0.0.1", port=port, env={app.REPO_URL_ENV: "https://example.com/n.git"})
 
 
+@pytest.mark.parametrize("site", ["https://lantern.example.com/", ""])
+def test_serve_wires_threads_from_its_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str) -> None:
+    made: dict[str, object] = {}
+    started: list[str] = []
+
+    class Server:
+        server_address = ("127.0.0.1", 0)
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            pass
+
+    def make_server(builder: object, host: str, port: int, **wiring: object) -> Server:
+        made.update(wiring)
+        return Server()
+
+    class Thread:
+        def __init__(self, *, target: object, args: tuple[object, ...], name: str, daemon: bool) -> None:
+            self.name, self.args = name, args
+
+        def start(self) -> None:
+            started.append(self.name)
+            if self.name == "threads":
+                assert self.args[1] == tmp_path / app.BACKUP_DIR
+
+    monkeypatch.setattr(app, "make_server", make_server)
+    monkeypatch.setattr(app.threading, "Thread", Thread)
+    monkeypatch.setattr(app.logging, "basicConfig", lambda **settings: None)  # keep the test run's logging as it is
+    env = {app.REPO_URL_ENV: "https://github.com/owner/notes.git", app.SITE_URL_ENV: site, app.auth.TOKEN_ENV: "t"}
+    app.serve(data=tmp_path, host="127.0.0.1", port=0, env=env)
+    if site:
+        assert (made["origin"], made["threads_off"], started) == (
+            "https://lantern.example.com",
+            app.NO_FORGE,
+            ["build", "threads"],
+        )
+        assert isinstance(made["api"], threads.Threads)
+    else:
+        assert (made["api"], made["origin"], started) == (None, None, ["build"])
+        assert str(made["threads_off"]).startswith("set LANTERN_SITE_URL")
+
+
 ERROR = build_loop.Status(started_at=SERVICE_START, build_error="boom")
 
 
@@ -427,6 +473,69 @@ def test_without_a_forge_threads_are_unavailable(client: Client, remote: Path, t
     for response in [client.get(f"/api/threads?note={NOTE}"), client.post("/api/threads", NEW)]:
         assert response.status == 503
         assert client.json(response) == {"error": "this service has no forge"}
+
+
+def test_threads_that_are_off_say_why(tmp_path: Path, remote: Path) -> None:
+    why = "set LANTERN_SITE_URL to the site's address"
+    for client in running(tmp_path, remote, with_threads=False, threads_off=why):
+        built(client, remote, tmp_path)
+        response = client.get(f"/api/threads?note={NOTE}")
+        assert (response.status, client.json(response)) == (503, {"error": why})
+        assert client.json(client.get("/api/status"))["threads_ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("address", "origin"),
+    [
+        ("https://lantern.example.com", "https://lantern.example.com"),
+        (" https://Lantern.Example.com/\n", "https://lantern.example.com"),
+        ("http://127.0.0.1:8080/", "http://127.0.0.1:8080"),
+        ("", None),
+        ("lantern.example.com", None),
+        ("ftp://lantern.example.com", None),
+        ("https://lantern.example.com/notes/", None),
+        ("https://lantern.example.com/?x=1", None),
+        ("https://user@lantern.example.com", None),
+        ("https://lantern.example.com:port", None),
+        ("https://lantern.example.com:443/", "https://lantern.example.com"),
+        ("http://lantern.example.com:80", "http://lantern.example.com"),
+        ("https://lantern.example.com:8443", "https://lantern.example.com:8443"),
+        ("http://[::1]:8080/", "http://[::1]:8080"),
+        ("http://[::1", None),
+        ("https://lantern example.com", None),
+        ("https://lantern.example.com/#x", None),
+        ("https://", None),
+        ("https://:8080", None),
+    ],
+)
+def test_the_sites_origin_is_read_from_its_address(address: str, origin: str | None) -> None:
+    assert app.site_origin(address) == origin
+
+
+@pytest.mark.parametrize(
+    ("repo", "site", "off"),
+    [
+        ("/srv/git/notes.git", "https://lantern.example.com", "the notes repo (LANTERN_REPO_URL) isn't on GitHub"),
+        ("https://github.com/owner/notes.git", "", "set LANTERN_SITE_URL to the site's address"),
+        ("https://github.com/owner/notes.git", "lantern.example.com", "set LANTERN_SITE_URL to the site's address"),
+    ],
+)
+def test_without_github_or_the_sites_address_threads_are_off(
+    repo: str, site: str, off: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    forge, origin, why = app._forge(repo, site, "token")
+    assert (forge, origin) == (None, None)
+    assert why.startswith(off)
+    assert f"threads are off: {why}" in caplog.text
+    assert repo not in why  # the reason goes to every visitor: no address of the deployment
+
+
+def test_with_github_and_the_sites_address_threads_are_on() -> None:
+    forge, origin, why = app._forge("https://github.com/owner/notes.git", "https://lantern.example.com/", "token")
+    assert forge is not None
+    assert forge.repo == "owner/notes"
+    assert origin == "https://lantern.example.com"
+    assert why == app.NO_FORGE
 
 
 def test_a_new_thread_comes_back_with_its_message_as_html(api: Client, remote: Path) -> None:

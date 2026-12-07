@@ -1,9 +1,9 @@
 """Git: a clone of the notes repo, and what a project's own repo has committed (DESIGN.md §3, §11).
 
 :class:`Clone` clones, fetches, resets, commits and pushes the notes repo; for the site build it exports
-a commit and reads when each file last changed. Every command it runs gets
-the environment :func:`lantern.auth.git_env` makes, and every message it raises has the token
-removed. The functions at the end only read a project's repo, with no token.
+a commit and reads when each file last changed, and it lists a project's publishes. Every command
+it runs gets the environment :func:`lantern.auth.git_env` makes, and every message it raises has
+the token removed. The functions at the end only read a project's repo, with no token.
 """
 
 import dataclasses
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from lantern import auth
+from lantern import auth, space
 
 GIT_LIMIT_SECONDS = 10 * 60.0
 """How long one git command may run before it is stopped: a remote that stalls never hangs lantern."""
@@ -299,6 +299,43 @@ class Clone:
             elif token and when is not None:
                 dates.setdefault(PurePosixPath(token.removeprefix("\n")), when)  # the first name follows a newline
         return dates
+
+    def publishes(self, project: str) -> list[Publish]:
+        """The project's publishes on the main branch as last fetched, newest first.
+
+        Args:
+            project: The project's name, as its commits' ``Lantern-Project`` trailer gives it.
+
+        Returns:
+            Each commit whose trailer names the project, with its time and its ``Lantern-Source``.
+
+        Raises:
+            GitError: When git can't read the log, e.g. before the first fetch.
+        """
+        trailer = "%(trailers:key={},valueonly,separator=%x20)"
+        fields = ["%H", "%ct", trailer.format(space.PROJECT_TRAILER), trailer.format(space.SOURCE_TRAILER)]
+        output = self.git("log", "-z", f"--format={'%x1f'.join(fields)}", f"{REMOTE}/{BRANCH}", "--")
+        found = []
+        for record in filter(None, output.split("\0")):
+            commit, when, named, source = (part.strip() for part in record.split("\x1f"))
+            if named == project:
+                found.append(Publish(commit, datetime.fromtimestamp(int(when), UTC), source or None))
+        return found
+
+
+@dataclass(frozen=True)
+class Publish:
+    """A publish of a project: one commit in the notes repo.
+
+    Attributes:
+        commit: The commit's id.
+        committed_at: When it was committed, in UTC.
+        source: The project's commit it came from (its ``Lantern-Source``), or None when it names none.
+    """
+
+    commit: str
+    committed_at: datetime
+    source: str | None
 
 
 def _local(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:

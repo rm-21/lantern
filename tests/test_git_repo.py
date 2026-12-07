@@ -1,10 +1,11 @@
 """Git: the version check, and what a project's own repo has committed."""
 
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from helpers import git, write
+from helpers import clone_at, commit_publish, git, write
 
 from lantern import auth, git_repo
 from lantern.git_repo import GitError
@@ -62,3 +63,19 @@ def test_a_token_that_cant_see_the_repo_is_told_to_check_its_repository_access(
         clone.clone()
     assert (git_repo.REPO_ACCESS_FIX in str(refused.value)) == hinted
     assert (git_repo.REPO_ACCESS_FIX in refused.value.said) == hinted  # what the service reports
+
+
+def test_a_projects_publishes_are_read_from_their_trailers(tmp_path: Path, remote: Path) -> None:
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "--quiet", str(remote), str(work))
+    when = datetime(2026, 12, 6, 8, 0, tzinfo=UTC)
+    write(work, {"orbit/e.md": "e"})
+    commit = commit_publish(work, "orbit", when)
+    write(work, {"atlas/f.md": "f"})
+    commit_publish(work, "atlas")
+    clone = clone_at(tmp_path / "scratch", str(remote))
+    clone.clone()
+    [newest, *_] = clone.publishes("orbit")
+    assert (newest.commit, newest.committed_at, newest.source) == (commit, when, "f" * 40)
+    assert all(publish.commit != commit for publish in clone.publishes("atlas"))
+    assert clone.publishes("nobody") == []

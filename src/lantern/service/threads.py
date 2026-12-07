@@ -6,14 +6,19 @@ rate-limited no call is made until it allows calls again, and pages read what is
 forge failure other than a missing thread becomes :class:`UnavailableError`, saying why, and
 ``health`` reports it for ``/api/status``. A write counts towards the limits once it passes the
 checks, whatever the forge then says.
+
+Beside the requests, :func:`maintain` sets the forge up and exports every thread once a day, keeping
+``BACKUP_DAYS`` of exports: the forge holds the only live copy.
 """
 
+import json
 import logging
 import threading
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from lantern import auth, space
 from lantern.forge.base import (
@@ -45,6 +50,12 @@ TOKEN_WARNING = timedelta(days=30)
 """How long before the token expires ``/api/status`` starts flagging it."""
 CLOSED_ON_THE_PAGE = Closure(how="done")
 """How a thread closed with **Done** on the page is closed."""
+BACKUP_DAYS = 30
+"""How many days of exports are kept."""
+BACKUP_VERSION = 1
+"""The version of the export's format; fields are only ever added."""
+UPKEEP_SECONDS = 60 * 60.0
+"""How often :func:`maintain` looks for work: a missing export, or a setup that failed."""
 
 _log = logging.getLogger(__name__)
 
@@ -358,3 +369,92 @@ def _minute(when: datetime) -> str:
     if rounded < when:
         rounded += timedelta(minutes=1)
     return f"{rounded:%H:%M} UTC"
+
+
+def maintain(forge: Forge, folder: Path, clock: Clock, stop: threading.Event) -> None:
+    """Set the forge up, then export every thread once a day, until ``stop`` is set; failures are logged and retried.
+
+    Args:
+        forge: Where threads are stored.
+        folder: Where the exports go (``/data/backup``).
+        clock: Gives the time, in UTC.
+        stop: Set to end the loop.
+    """
+    ready = False
+    while not stop.is_set():
+        try:
+            if not ready:
+                forge.setup()
+                ready = True
+            backup(forge, folder, clock())
+        except (ForgeError, OSError) as problem:
+            _log.warning("threads upkeep failed, tried again in an hour: %s", problem)
+        except Exception:  # a bug must not end the upkeep: log it, and try again in an hour
+            _log.exception("threads upkeep failed unexpectedly, tried again in an hour")
+        stop.wait(UPKEEP_SECONDS)
+
+
+def backup(forge: Forge, folder: Path, now: datetime) -> Path | None:
+    """Export every thread with its messages to ``threads-<UTC date>.json``, unless today's is there.
+
+    Exports older than ``BACKUP_DAYS`` are then deleted; other files in the folder are left alone.
+
+    Args:
+        forge: Where threads are stored.
+        folder: Where the exports go; made if missing.
+        now: The time, in UTC.
+
+    Returns:
+        The file written; None when today's export was already there.
+
+    Raises:
+        ForgeError: When the forge can't list the threads.
+        OSError: When the file can't be written.
+    """
+    today = now.date()
+    target = folder / _backup_name(today)
+    if target.exists():
+        return None
+    document = {
+        "v": BACKUP_VERSION,
+        "exported_at": now.isoformat(timespec="seconds"),
+        "threads": [_export_document(thread) for thread in forge.threads(None)],
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f".{target.name}.partial")
+    partial.write_text(json.dumps(document, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    partial.replace(target)  # a crash never leaves half a file under the export's name
+    for old in folder.iterdir():
+        made = _backup_date(old.name)
+        if made is not None and (today - made).days >= BACKUP_DAYS:
+            old.unlink()
+    return target
+
+
+def _backup_date(name: str) -> date | None:
+    """The day an export's file name says it was made; None for any other file, or a date that doesn't exist."""
+    try:
+        made = date.fromisoformat(name.removeprefix("threads-").removesuffix(".json"))
+    except ValueError:
+        return None
+    return made if _backup_name(made) == name else None
+
+
+def _backup_name(day: date) -> str:
+    """The file name of the export made on ``day``."""
+    return f"threads-{day.isoformat()}.json"
+
+
+def _export_document(thread: Thread) -> dict[str, object]:
+    """A thread as the export holds it: its passage, how it was closed, and each message's raw Markdown."""
+    closure = thread.closure
+    return {
+        "number": thread.number,
+        **asdict(thread.meta),
+        "open": thread.open,
+        "closure": None if closure is None else asdict(closure),
+        "messages": [
+            {"author": message.author, "body": message.body, "created_at": message.created_at.isoformat()}
+            for message in thread.messages
+        ],
+    }

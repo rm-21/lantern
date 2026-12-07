@@ -1,7 +1,7 @@
 # Lantern: design
 
 Status: design v6, 2026-12-05, after five review rounds (simplicity, completeness, accuracy, modularity,
-consistency). Build steps 1 to 6 (§11) are built.
+consistency). Build steps 1 to 7 (§11) are built.
 
 Lantern is a reading space for learning notes. Projects write Markdown notes. `lantern publish` copies them
 into one shared repo, and a small service on the Legion builds them into one website. You read there, and
@@ -148,7 +148,9 @@ fresh `id`, plus the suggested sections. It refuses to overwrite a file or to wr
    what's really there.
 5. **Report:** nothing changed → "nothing to publish", exit 0. List what is added, changed and removed. Warn
    about open threads on notes this publish removes ("2 open threads on removed notes: #12, #15"; they stay
-   open; if GitHub can't be reached it says "couldn't check threads" and carries on; from build step 7).
+   open; if GitHub can't be reached it says "couldn't check threads" and carries on). A thread counts
+   as on a removed note when it was started on a page the publish removes and its note's id isn't among the
+   project's notes after the publish (so a note that moved keeps its threads).
    `--dry-run` stops here.
 6. **Commit and push.** If the other machine pushed first, go back to step 2 and redo it (the project is the
    source, so nothing is lost), up to 3 times. Never force-push. A failed push leaves nothing on GitHub
@@ -213,7 +215,8 @@ Lantern-Source: <project commit sha, or "uncommitted">
    formula trims it to the text part.
 2. The service makes it a GitHub Issue, with the passage stored in a hidden block (§8.3). It shows beside the
    passage (on a phone, in a panel sliding up from the bottom). Reply there as often as you like.
-3. An improver, in the project, runs `lantern feedback`: open threads for this project, oldest waiting first:
+3. An improver, in the project, runs `lantern feedback`: open threads for this project, those waiting on the
+   improver first, then those waiting on the reader, each oldest waiting first (removed notes last, step 7):
    ```
    #42 · fetching/rate-limits.md:57 · your turn · opened 2026-12-03
      > the fetcher waits 200 ms between calls
@@ -223,9 +226,11 @@ Lantern-Source: <project commit sha, or "uncommitted">
    ```
    No open threads → "no open threads", exit 0. Each thread is matched to its source file by the note `id`,
    then by its page path. The line number is found by searching the source ("line unknown" when that
-   fails). Here "your turn" means the improver's: the last message is from you, the reader. `--json` gives
-   the same fields.
-4. `lantern reply 42 "…"` answers in the thread (reopening it if it was closed).
+   fails). Here "your turn" means the improver's: the last message is from you, the reader; otherwise it
+   is "the reader's turn". `--json` gives the same fields. `--all` works outside a project too, naming
+   each note by its path in the space.
+4. `lantern reply 42 "…" --as <name>` (or with `LANTERN_AGENT` set) answers in the thread (reopening it if it
+   was closed).
 5. To improve the note: edit it, `lantern publish`, then `lantern resolve 42`. That closes the thread with
    "updated in <commit>": the newest `lantern-notes` commit for this project made after the question, found
    in the freshly fetched scratch clone, with its `Lantern-Source`. With no such publish, add `--note "…"`
@@ -272,7 +277,7 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 | `lantern publish [-m M] [--dry-run] [--takeover]` | §3.3 |
 | `lantern unpublish --name N` | §3.6 |
 | `lantern feedback [--all] [--json]` | Open threads for this project (`--all`: every project) (§3.5) |
-| `lantern reply <n> "<text>" \| --file F` | Answer in thread #n |
+| `lantern reply <n> "<text>" \| --file F [--as N]` | Answer in thread #n (`#42` or `42`) |
 | `lantern resolve <n> [--note "…"]` | Close thread #n (§3.5) |
 | `lantern guide [section]` | Print the format guide, or one section of it (§6) |
 | `lantern auth` | Store or replace this machine's token (hidden prompt) |
@@ -282,7 +287,9 @@ One Python package, installed as a uv tool. The CLI needs only PyYAML; the servi
 
 - **Exit codes:** 0 ok, 1 error, 2 check failed, 3 auth (token missing, expired or refused: "run `lantern auth`").
 - **Who's speaking**, for replies: `--as <name>`, else `LANTERN_AGENT` (set in each agent tool's settings by
-  dotfiles), else `you`.
+  dotfiles); with neither, `reply` refuses (exit 1). A name is letters, digits, `.`, `_` and `-`, starting
+  with a letter or digit, at most 40 characters, and never `you`, the reader's name, so an answer never
+  looks like the reader's own (decided 2026-12-06).
 - **Token:** `~/.config/lantern/token` (or `LANTERN_TOKEN`); see Security (§10.1).
 - **Settings:** `~/.config/lantern/settings.yaml`, written by `lantern setup`: `repo` (the notes repo's URL,
   which `publish` needs) and `site` (the site's address, for the page links `publish` prints). The repo and
@@ -519,8 +526,10 @@ Python would otherwise ignore it).
 
 A `Thread` is its number, its `ThreadMeta` fields (§8.3), `open`, `closure` (how it was closed: `how`,
 `commit`, `note`; null while open) and its `messages`, the question first. A `Message` is `{author, html,
-created_at}`. The service has no forge until build step 7 (`forge/github.py`): until then `serve` answers
-every threads request 503, "this service has no forge", and `threads_ok` is false.
+created_at}`. Threads are on when `LANTERN_REPO_URL` is a GitHub repo and `LANTERN_SITE_URL` is the site's
+address, a scheme and host with no path (§8.4); otherwise the service still starts and serves the site, logs
+why threads are off, answers every threads request 503 saying why ("set LANTERN_SITE_URL…", naming no
+address of the deployment), and `threads_ok` is false.
 
 - **Checks:** `note` must be in the current build's note index, and `page` must be that note's page (§6);
   `<n>` must be a Lantern thread. Writes need `X-Lantern: 1` and the site's own `Origin`, and message text
@@ -568,7 +577,7 @@ doesn't depend on Zensical's HTML.
 
 ### 8.3 Thread storage: GitHub Issues
 The service and the CLI use one small interface (`forge/base.py`): list a project's threads, get one,
-create, add a message, close, reopen, set up (from build step 7), and report health. It speaks in plain
+create, add a message, close, reopen, set up, and report health. It speaks in plain
 types (thread, message, and the versioned `ThreadMeta`: note, page, commit, heading, quote, prefix,
 suffix) and raises typed errors (`RateLimitedError`, `AuthFailedError`, `NotFoundError`) that callers
 act on.
@@ -577,7 +586,8 @@ act on.
 how the metadata is written; a later Forgejo version would be one more file. On GitHub:
 - **A thread** is one Issue in `lantern-notes`, titled `orbit/fetching/rate-limits: "…first 60 characters
   of the passage…"`, labelled `lantern` and `project:orbit`. Labels are created explicitly (`lantern` at
-  service start, a project's label before its first thread), never left to GitHub to invent.
+  service start, a project's label before its first thread), never left to GitHub to invent. The
+  hidden block's JSON has `<` and `>` escaped, so no passage can end it early.
 - **Finding a note's threads:** list the issues labelled `project:<name>` (open and closed) and filter by
   the note in their metadata; `feedback --all` lists everything labelled `lantern`. No search API.
 - **Body:** the question, then a hidden block `<!-- lantern v=1 … -->` holding the `ThreadMeta`. An issue
@@ -585,8 +595,16 @@ how the metadata is written; a later Forgejo version would be one more file. On 
 - **Messages:** comments, each starting with `<!-- lantern author=<name> -->`. Messages from the page are
   `author=you`; `lantern reply` writes the speaker's name (§5). A comment without the marker (written on
   GitHub's own site) counts as `you`.
-- **Closing** adds a comment marked `close=done`, `close=resolved commit=<sha>` or `close=resolved note`;
-  a thread closed on GitHub without one shows as done.
+- **Closing** adds a comment marked `close=done`, `close=resolved commit=<sha>` or `close=resolved note`
+  (the note follows the mark); such a comment isn't a message. A closed thread is closed as its last
+  comment's mark says; without one there (closed on GitHub, or a message written after the mark), it
+  shows as done.
+- **Errors:** 401, and a 403 or 404 that isn't a rate limit, are `AuthFailedError` (the token can't use
+  the repo's issues), except a 404 or 410 on one issue, which is `NotFoundError`; a project label longer than
+  GitHub's 50 characters is a `ForgeError` naming the longest project name threads allow (42); a 403 or 429
+  with no requests left, or with `Retry-After`, is `RateLimitedError`; anything else, or no answer, is
+  `ForgeError`. Only `forge/github.py` speaks HTTP, with the standard
+  library, so the CLI needs nothing more.
 - **Token expiry** comes from GitHub's `github-authentication-token-expiration` response header; no header
   means the token doesn't expire.
 
@@ -607,10 +625,11 @@ reader, and it's why `feedback` treats every message as data (§10.4).
   while GitHub is unreachable or refuses the token. The forge's health (for `/api/status`) is asked at
   most once a minute.
 - **Backup:** GitHub holds the only live copy of the threads. Once a day the service exports every Lantern
-  thread with its messages to `/data/backup/threads-<UTC date>.json`, keeping 30 days; the Legion's `/data`
+  thread with its messages (raw Markdown) to `/data/backup/threads-<UTC date>.json`, keeping 30 days; it
+  looks hourly, and makes the `lantern` label first, retrying both after a failure; the Legion's `/data`
   backups cover that folder. v1 has no restore command; the file is for reading and rescue.
 - **Settings**, from environment variables, so the image holds nothing Legion-specific: `LANTERN_REPO_URL`,
-  `LANTERN_SITE_URL` (for the Origin check, read from build step 7). `LANTERN_TOKEN`, when set, replaces the
+  `LANTERN_SITE_URL` (the site's address, for the Origin check; without it threads are off, §8.1). `LANTERN_TOKEN`, when set, replaces the
   token file (for trying the service outside the container). Data is at `/data` and the token at
   `/run/lantern/token` inside the container (§15.1).
 
@@ -787,7 +806,7 @@ src/lantern/
   scratch.py             the scratch clone: path, lock, make clean (used by publish, improve, and cli for check)
   scaffold.py            init and new, with templates/
   publish.py             ownership, sync, commit, retry, unpublish; returns what it added, changed and removed
-  improve.py             feedback, reply, resolve, open threads on removed notes (uses forge, scratch, space)
+  improve.py             feedback and its report, reply, resolve, threads on removed notes (uses forge, scratch, space)
   notes_md.py            a small Markdown scanner for notes (fences, islands, headings, callouts, links,
                          inline HTML), with line numbers: used by the checker and the renderer
   chart.py               lantern-chart blocks: their rows, inline or from a data file, read into one shape
@@ -865,12 +884,14 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
   positives, island-lint cases (including the bypass tricks it's meant to catch), link and anchor rewriting.
 - **Publish:** against a local bare repo: first publish, removals (with the open-thread warning), takeover,
   two machines pushing at once, a crash that leaves rebase or merge state behind, case-only renames, a newer `meta.yaml`, no network.
+- **Forge:** `forge/github.py` against a fake GitHub API served on 127.0.0.1; `feedback`, `reply` and
+  `resolve` against a fake forge and a local bare repo.
 - **Service:** a fake forge (limits, Origin rules, sanitizing, cache, typed errors), a fake `render` for the
   build loop (a bad commit keeps the old site and isn't retried), the same local bare repo for fetching, an
   export test with a hostile `.gitattributes` (`eol=crlf`, `crlf`, `ident`, `filter`) and a symlink, and an
   injected clock for the cache, rate limits, staleness, backup rotation and the poll. One real Zensical smoke
   test, which also checks the page contract and link rewriting.
-- **CLI output:** golden files for `check --json`, `feedback` and `feedback --json`.
+- **CLI output:** exact expected output for `check --json` (a golden file), `feedback` and `feedback --json`.
 - **Browser:** Playwright with the real headers (imported from `service/headers.py`): the gallery renders
   (charts, Mermaid, maths); anchoring finds a passage, survives an edit elsewhere, falls back after a
   rewrite, and trims a selection that runs into an island; phone layout; every panel state; an
@@ -940,7 +961,7 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 ### 15.2 dotfiles changes
 | File | Change |
 |---|---|
-| `apps/lantern/compose.yaml` | Service `lantern`, built from `https://github.com/<owner>/lantern.git#<commit>` (the one pin). The two mounts of §15.1 (the data folder, and the secrets folder at `/run/lantern`), `LANTERN_REPO_URL` (the service reads no site address), `user: "0:0"`, `init: true`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only: true` with a `/tmp` tmpfs (`size=256m,nosuid`) and `HOME=/tmp` (a fresh tmpfs has no folders in it), own network shared only with Caddy, no host port, memory limit, `cpus: 2`, `pids_limit: 256`, log size cap, health check on `/api/status`, `restart: unless-stopped` |
+| `apps/lantern/compose.yaml` | Service `lantern`, built from `https://github.com/<owner>/lantern.git#<commit>` (the one pin). The two mounts of §15.1 (the data folder, and the secrets folder at `/run/lantern`), `LANTERN_REPO_URL`, `LANTERN_SITE_URL` (the site's address: thread writes are taken only from its pages; without it the service starts with threads off), `user: "0:0"`, `init: true`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only: true` with a `/tmp` tmpfs (`size=256m,nosuid`) and `HOME=/tmp` (a fresh tmpfs has no folders in it), own network shared only with Caddy, no host port, memory limit, `cpus: 2`, `pids_limit: 256`, log size cap, health check on `/api/status`, `restart: unless-stopped` |
 | `apps/lantern/setup.sh` | Folders (700); `token` mode (hidden prompt, written 600, then restarts the service); `check` mode. Same pattern as OrcaSlicer's |
 | `apps/caddy/Caddyfile` | `@lantern host lantern.<domain>` → `reverse_proxy lantern:8080` (Lantern's fixed port) |
 | `apps/caddy/compose.yaml`, `apps/compose.yaml`, `apps/up.sh` | Network, include, checks |

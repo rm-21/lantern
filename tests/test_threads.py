@@ -1,6 +1,9 @@
 """The threads API's rules over a fake forge: checks, cache, write limits and forge errors (DESIGN.md §8.1, §8.4)."""
 
+import json
+import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from helpers import NOTE_ID, SERVICE_START, Clock, FakeForge
@@ -493,3 +496,111 @@ def test_health_reports_a_rate_limit_that_a_slower_call_ended_after(s: Setup) ->
     s.threads.for_note(NOTE)  # started before the limit, finishes after it, and worked
     s.clock.now += timedelta(minutes=5)
     assert s.threads.health().ok is False
+
+
+# ── the daily export ─────────────────────────────────────────────────────────
+
+
+def test_the_export_holds_every_thread_with_its_raw_messages(s: Setup, tmp_path: Path) -> None:
+    first = s.threads.create(new(body="**Why?**"))
+    s.forge.add_message(first.number, "Because.", "claude")
+    s.forge.close(first.number, Closure(how="resolved", commit="abc1234"))
+    s.threads.create(new(note="moon/01JF3K8V2P", page="moon/c"))
+    written = threads.backup(s.forge, tmp_path / "backup", s.clock())
+    assert written == tmp_path / "backup" / f"threads-{s.clock().date().isoformat()}.json"
+    document = json.loads(written.read_text(encoding="utf-8"))
+    assert document["v"] == threads.BACKUP_VERSION
+    assert document["exported_at"] == s.clock().isoformat(timespec="seconds")
+    assert [thread["note"] for thread in document["threads"]] == [NOTE, "moon/01JF3K8V2P"]
+    resolved = document["threads"][0]
+    assert resolved["open"] is False
+    assert resolved["closure"] == {"how": "resolved", "commit": "abc1234", "note": None}
+    assert [(m["author"], m["body"]) for m in resolved["messages"]] == [(READER, "**Why?**"), ("claude", "Because.")]
+    assert resolved["quote"] == "the passage"
+    assert resolved["v"] == 1
+    assert list((tmp_path / "backup").iterdir()) == [written]  # no partial file left
+
+
+def test_an_export_is_made_once_a_day(s: Setup, tmp_path: Path) -> None:
+    folder = tmp_path / "backup"
+    assert threads.backup(s.forge, folder, s.clock()) is not None
+    assert threads.backup(s.forge, folder, s.clock() + timedelta(hours=1)) is None
+    assert s.forge.calls == ["threads"]
+    assert threads.backup(s.forge, folder, s.clock() + timedelta(days=1)) is not None
+
+
+def test_exports_older_than_the_kept_days_are_deleted(s: Setup, tmp_path: Path) -> None:
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    today = s.clock().date()
+    kept = [today - timedelta(days=days) for days in (1, threads.BACKUP_DAYS - 1)]
+    gone = [today - timedelta(days=days) for days in (threads.BACKUP_DAYS, threads.BACKUP_DAYS + 5)]
+    for day in kept + gone:
+        (folder / f"threads-{day.isoformat()}.json").write_text("{}")
+    (folder / "threads-notes.json").write_text("{}")  # not an export: left alone
+    (folder / "threads-2026-13-45.json").write_text("{}")  # no such day: left alone
+    (folder / "threads-20200101.json").write_text("{}")  # a date, but not as an export names it: left alone
+    threads.backup(s.forge, folder, s.clock())
+    left = sorted(path.name for path in folder.iterdir())
+    expected = [f"threads-{day.isoformat()}.json" for day in [*kept, today]]
+    expected += ["threads-notes.json", "threads-2026-13-45.json", "threads-20200101.json"]
+    assert left == sorted(expected)
+
+
+def test_a_failed_listing_writes_no_export(s: Setup, tmp_path: Path) -> None:
+    s.forge.fail = ForgeError("down")
+    with pytest.raises(ForgeError):
+        threads.backup(s.forge, tmp_path / "backup", s.clock())
+    assert not (tmp_path / "backup").exists()
+
+
+class _Stop(threading.Event):
+    """Ends ``maintain`` after the given number of waits."""
+
+    def __init__(self, rounds: int) -> None:
+        super().__init__()
+        self.rounds = rounds
+        self.waits: list[float | None] = []
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits.append(timeout)
+        if len(self.waits) >= self.rounds:
+            self.set()
+        return self.is_set()
+
+
+def test_upkeep_sets_the_forge_up_once_then_exports_each_round(s: Setup, tmp_path: Path) -> None:
+    stop = _Stop(rounds=2)
+    threads.maintain(s.forge, tmp_path / "backup", s.clock, stop)
+    assert s.forge.calls == ["setup", "threads"]  # the second round finds today's export
+    assert stop.waits == [threads.UPKEEP_SECONDS, threads.UPKEEP_SECONDS]
+
+
+@pytest.mark.parametrize("failure", [ForgeError("GitHub is down"), PermissionError("GitHub is down")])
+def test_upkeep_that_fails_is_logged_and_tried_again(
+    s: Setup, tmp_path: Path, caplog: pytest.LogCaptureFixture, failure: Exception
+) -> None:
+    s.forge.fail = failure
+    s.forge.failing = "setup"
+    stop = _Stop(rounds=1)
+    threads.maintain(s.forge, tmp_path / "backup", s.clock, stop)
+    assert "threads upkeep failed, tried again in an hour: GitHub is down" in caplog.text
+    assert "Traceback" not in caplog.text  # an expected failure is one line
+    s.forge.fail = None
+    stop = _Stop(rounds=1)
+    threads.maintain(s.forge, tmp_path / "backup", s.clock, stop)
+    assert s.forge.calls == ["setup", "setup", "threads"]
+
+
+def test_upkeep_survives_an_unexpected_error(
+    s: Setup, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise KeyError("number")
+
+    monkeypatch.setattr(threads, "backup", broken)
+    stop = _Stop(rounds=2)
+    threads.maintain(s.forge, tmp_path / "backup", s.clock, stop)
+    assert stop.waits == [threads.UPKEEP_SECONDS, threads.UPKEEP_SECONDS]
+    assert caplog.text.count("threads upkeep failed unexpectedly") == 2
+    assert "KeyError" in caplog.text

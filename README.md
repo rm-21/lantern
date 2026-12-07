@@ -18,6 +18,9 @@ In a project:
   charts, islands) and how to publish it. Agents read it before writing notes.
 - `lantern publish [-m M] [--dry-run] [--takeover]` publishes them to the notes repo; `lantern unpublish --name N`
   takes a project out.
+- `lantern feedback [--all] [--json]` lists the open threads readers started on the project's notes (`--all`:
+  every project's), each at its source line; `lantern reply <n> "<text>" --as NAME` answers one (or
+  `--file F`; `LANTERN_AGENT` can give the name instead), and `lantern resolve <n> [--note "…"]` closes it once the improved note is published.
 
 Once per machine: `lantern setup --repo <notes repo URL> [--site <site URL>]`, then `lantern auth`.
 
@@ -35,6 +38,9 @@ The notes repo needs a first commit on `main` holding `.lantern/meta.yaml` with 
 
 The service (on the Legion, in its container): `lantern serve [--data DIR] [--host H] [--port P]` fetches the
 notes repo named by `LANTERN_REPO_URL` every 2 minutes, builds each new commit into the site and serves it with
-`/api/status` and the threads API (`/api/threads`; until build step 7 it has no GitHub behind it and answers
-503, "this service has no forge"). It needs `lantern[serve]`; the `Dockerfile` builds the image. To try it locally:
-`LANTERN_REPO_URL=<repo> just lantern serve --data /tmp/lantern-data`, then open `http://127.0.0.1:8080`.
+`/api/status` and the threads API (`/api/threads`), which keeps threads as GitHub Issues in the notes repo.
+Threads need the repo on GitHub and `LANTERN_SITE_URL` set to the site's address (writes are taken only from
+its pages); without either the site is served as usual and the threads API answers 503, saying why. It needs
+`lantern[serve]`; the `Dockerfile` builds the image. To try it locally:
+`LANTERN_REPO_URL=<repo> LANTERN_SITE_URL=http://127.0.0.1:8080 just lantern serve --data /tmp/lantern-data`,
+then open `http://127.0.0.1:8080`.

@@ -11,9 +11,9 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from lantern import git_repo, space
+from lantern import auth, git_repo, improve, space
 from lantern.check import Finding, check, folder_tree, load_manifest
-from lantern.forge.base import READER, Closure, ForgeError, Health, Message, NotFoundError, Thread, ThreadMeta
+from lantern.forge.base import READER, Closure, Health, Message, NotFoundError, Thread, ThreadMeta
 from lantern.git_repo import Clone
 from lantern.service import app, build_loop, threads
 
@@ -70,7 +70,7 @@ def git(cwd: Path, *args: str) -> str:
 
 @pytest.fixture
 def git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home folder and git config of the test's own, with no token in the environment, so the user's stay out."""
+    """A home folder and git config of the test's own, with no token or agent name in the environment."""
     home = tmp_path / "home"
     home.mkdir()
     config = home / ".gitconfig"
@@ -78,7 +78,7 @@ def git_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    for name in ("LANTERN_TOKEN", "GIT_CONFIG_COUNT"):
+    for name in (auth.TOKEN_ENV, improve.AGENT_ENV, "GIT_CONFIG_COUNT"):
         monkeypatch.delenv(name, raising=False)
     return home
 
@@ -108,6 +108,17 @@ def folder_tree_check(files: Files) -> list[Finding]:
 def head_of(remote: Path) -> str:
     """The commit the remote's main branch points at."""
     return git(remote, "rev-parse", git_repo.BRANCH).strip()
+
+
+def commit_publish(work: Path, project: str, when: datetime | None = None) -> str:
+    """Commit and push everything in ``work`` as a publish of ``project`` would, at ``when``; returns the commit."""
+    git(work, "add", "--all")
+    message = space.commit_message(f"{project}: changes", project, "f" * 40)
+    stamp = (when or datetime.now(UTC)).isoformat()
+    env = {**os.environ, "GIT_COMMITTER_DATE": stamp, "GIT_AUTHOR_DATE": stamp}
+    subprocess.run(["git", "commit", "--quiet", "-m", message], cwd=work, env=env, check=True)  # noqa: S603, S607 - a test's git
+    git(work, "push", "--quiet")
+    return git(work, "rev-parse", "HEAD").strip()
 
 
 def clone_at(path: Path, url: str) -> Clone:
@@ -168,7 +179,7 @@ class FakeForge:
         self.clock = clock
         self.stored: dict[int, Thread] = {}
         self.calls: list[str] = []
-        self.fail: ForgeError | None = None
+        self.fail: Exception | None = None
         self.failing: str | None = None
         self.token_expires_at: datetime | None = None
         self.while_listing: Callable[[], object] | None = None
@@ -184,9 +195,12 @@ class FakeForge:
             raise NotFoundError(f"no Lantern thread #{number}")
         return self.stored[number]
 
-    def threads(self, project: str) -> list[Thread]:
+    def setup(self) -> None:
+        self._call("setup")
+
+    def threads(self, project: str | None) -> list[Thread]:
         self._call("threads")
-        found = [thread for thread in self.stored.values() if thread.meta.project == project]
+        found = [thread for thread in self.stored.values() if project in (None, thread.meta.project)]
         if self.while_listing is not None:
             self.while_listing()
         return found
@@ -230,12 +244,18 @@ def free_port() -> int:
 
 
 def serve_app(
-    builder: build_loop.Builder, clock: Clock, *, with_threads: bool, origin: str | None, port: int = 0
+    builder: build_loop.Builder,
+    clock: Clock,
+    *,
+    with_threads: bool,
+    origin: str | None,
+    port: int = 0,
+    threads_off: str = app.NO_FORGE,
 ) -> Iterator[tuple[int, FakeForge]]:
     """Run the web server on 127.0.0.1 in a thread over a fake forge; yields its port and the forge, then stops it."""
     forge = FakeForge(clock)
     api = threads.Threads(forge, builder.served, clock) if with_threads else None
-    server = app.make_server(builder, "127.0.0.1", port, api=api, origin=origin)
+    server = app.make_server(builder, "127.0.0.1", port, api=api, origin=origin, threads_off=threads_off)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     yield server.server_address[1], forge
