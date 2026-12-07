@@ -9,8 +9,9 @@ short; sharpen a rule rather than adding a second one.
 - Every behaviour that DESIGN.md or a docstring states has a test that fails without it, and so does
   each branch of it (the empty, one and many cases, with and without each optional part, and each
   `except` and `finally` clause), each clause of a compound condition on its own, each state of a flag, each entry
-  point that shares a rule, and every rule written as a table: test every entry, and the near names it
-  must let through. A feature with a main path and a fallback is tested along both: stub what the test
+  point that shares a rule, and every rule written as a table: test every entry (a test walks the table
+  itself, so a new entry can't go untested), and the near names it must let through. A test table keeps
+  each case's name beside it (`pytest.param(..., id=...)`), never in a second list. A feature with a main path and a fallback is tested along both: stub what the test
   browser or machine lacks (a platform API, the clock, a time zone) rather than testing only the path
   it happens to take; a table of ranges is tested at each boundary. A test that something did not happen sends an input that would otherwise have made
   it happen. Prove each new test by breaking the code it covers (delete the branch, empty the table) and
@@ -41,7 +42,8 @@ short; sharpen a rule rather than adding a second one.
   including those that pass it text they built themselves.
 - A doc that lists a command's cases (what it does, skips, refuses or falls back to), or a folder's files,
   in DESIGN.md, README.md and the `Raises` section of every caller's docstring, is updated from the code's branches (or the folder) whenever a branch
-  or file is added: grep for the list, don't rely on memory. The same goes for every example of the
+  or file is added, and so is a doc that summarises a check or states a guarantee ("every", "only",
+  "never"): it names exactly what the code covers, allowlist and exceptions included: grep for the list, don't rely on memory. The same goes for every example of the
   command (it shows each option that became required) and for DESIGN.md's status line and build steps.
 - A background loop (a poller, a worker thread) survives anything one pass can raise: guard the whole
   pass, every stage alike, logging a traceback for the unexpected, and keep every value it carries
