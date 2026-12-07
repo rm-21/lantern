@@ -199,16 +199,19 @@ Lantern-Source: <project commit sha, or "uncommitted">
   the device has a share sheet that takes files, the file goes there; otherwise, or when the sheet fails, it
   downloads.
 - **Offline:** what was published before the connection went can still be read. Each device keeps a copy of
-  the whole site (every page, the kit and search), saved anew on each visit while the site can be
-  reached: the build lists the site's files with a hash of each (`offline.json`), and the kit's service
-  worker (`offline.js`, at the top of the site so it answers for every page) fetches only the files that
-  changed, copies the rest from the last copy, and swaps the new copy in once it is complete. Pages are
-  asked of the site first; when it can't be reached, or hasn't answered within 4 s (a phone on the tailnet
-  without a connection sends requests that never come back), the copy answers, with a note at the top: "this
-  is the copy saved on this device on <date>". Threads aren't in the copy: the thread card says it is offline. A
-  page the copy doesn't hold says so and links to the saved home page. The copy costs about as much space as
-  the site (Mermaid alone is about 5.5 MB). Safari, and every browser on an iPhone, may delete a site's saved data
-  after 7 days without a visit, unless the site was added to the Home Screen.
+  the whole site (every page, the kit and search), saved anew on each visit while the site can be reached:
+  the build lists the site's files with a hash of each (`offline.json`), and the kit's service worker
+  (`offline.js`, at the top of the site so it answers for every page) fetches only the files that changed,
+  copies the rest from the last copy, and swaps the new copy in once it is complete. Pages are asked of the
+  site first; when it can't be reached, or hasn't answered within 4 s (a phone on the tailnet without a
+  connection sends requests that never come back), the copy answers, with a note at the top: "this is the
+  copy saved on this device on <date>", with a Try again link. A page from the copy asks the site again
+  whenever it comes back into view or the connection returns, and loads from the site once it answers: an
+  app opened from a phone's home screen has no reload, and the phone resumes the page it last showed.
+  Threads aren't in the copy: the thread card says it is offline. A page the copy doesn't hold says so and
+  links to the saved home page. The copy costs about as much space as the site (Mermaid alone is about 5.5
+  MB). Safari, and every browser on an iPhone, may delete a site's saved data after 7 days without a visit,
+  unless the site was added to the Home Screen.
 
 ### 3.5 Conversations
 1. On a page, select a passage (or tap a paragraph on a phone) → **Discuss** → write a question. A selection
@@ -574,7 +577,8 @@ within the window, and the page scrolls to show both. The list (Threads (n)), an
 gone, open in the same card just above the toolbar. A press anywhere outside the card, its toolbar and the
 passages closes it, and so does Escape; drafts are kept. The card is a sheet lifted off the page (its own
 lighter or darker paper and a deep shadow, in both schemes), with no title: its head holds symbols only,
-× Close and, in a thread, ← back to the list and the thread's number. At phone width the card is a sheet over
+× Close and, in a thread, ← back to the list and the thread's number, their drawings lined up with the text
+below. Over the list, × sits in the corner beside the list's first line. At phone width the card is a sheet over
 the bottom of the page. Below desktop width the toolbar sits at the bottom left, clear of the theme's
 page-contents button at the bottom right. The text box grows only downwards, to half the screen at most, so
 it stays inside the card. Under it sit Send (↑), **Attach** (a paperclip, §8.5) and, in a thread, Done (✓):

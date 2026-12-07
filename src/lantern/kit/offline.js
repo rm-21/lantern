@@ -10,8 +10,10 @@
 // tries again.
 //
 // Reading: every request goes to the site first. When the site can't be reached, or hasn't
-// answered within WAIT_MS, the copy answers: a page with a note saying it is the saved copy, and
-// the rest of that page's files straight from the copy. The API is never answered from the copy.
+// answered within WAIT_MS, the copy answers: a page with a note saying it is the saved copy, with
+// a Try again link, and the rest of that page's files straight from the copy. The API and LIST are
+// never answered from the copy, so a page from the copy can fetch LIST to learn whether the site
+// answers again (lantern.js).
 
 const LIST = "offline.json";
 const PREFIX = "lantern-offline-";
@@ -121,7 +123,7 @@ async function fromCopy(request, page) {
   const when = new Date(saved.list.saved_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const note =
     '<div class="lt-offline" role="status"><strong>Offline:</strong> this is the copy saved on this device on ' +
-    `${when}. Newer notes show once the site can be reached.</div>`;
+    `${when}. Newer notes show once the site can be reached. <a href="">Try again</a></div>`;
   const text = (await file.text()).replace(BODY_TAG, (tag) => tag + note);
   return new Response(text, { status: file.status, statusText: file.statusText, headers: file.headers });
 }

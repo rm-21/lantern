@@ -12,7 +12,8 @@
 //
 // On the home page it starts the lists' controls (home.js); on a note page, the Share link
 // (share.js). On every page it has the site saved on the device, for reading offline
-// (keepOfflineCopy, DESIGN.md §3.4).
+// (keepOfflineCopy, DESIGN.md §3.4), and a page read from that copy loads from the site once the
+// site answers again (reloadWhenReachable).
 
 import { startHome } from "./home.js";
 import { startShare } from "./share.js";
@@ -615,6 +616,7 @@ function flicker() {
 function keepOfflineCopy() {
   if (!("serviceWorker" in navigator)) return;
   const fromCopy = document.querySelector(".lt-offline") !== null; // this page is the copy: the site can't be reached
+  if (fromCopy) reloadWhenReachable();
   navigator.serviceWorker
     .register(new URL("../../offline.js", import.meta.url))
     .then(() => navigator.serviceWorker.ready)
@@ -622,6 +624,32 @@ function keepOfflineCopy() {
       if (!fromCopy) registration.active.postMessage("save");
     })
     .catch(() => {});
+}
+
+const ASK_WAIT_MS = 4000;
+
+/**
+ * On a page the saved copy answered, ask the site again whenever the page comes back into view or
+ * the connection returns, and load the page from the site once it answers. A page opened from the
+ * home screen has no reload, and a phone resumes the page it last showed, so without this the copy
+ * stays up after the site is back. The worker never answers its list (offline.json) from the copy,
+ * so fetching it asks the site itself. A request the site doesn't answer within ASK_WAIT_MS is given
+ * up, so it doesn't hold a connection, and the next event asks again.
+ */
+function reloadWhenReachable() {
+  const list = new URL("../../offline.json", import.meta.url);
+  const ask = async () => {
+    try {
+      const answer = await fetch(list, { cache: "no-store", signal: AbortSignal.timeout(ASK_WAIT_MS) });
+      if (answer.ok) location.reload();
+    } catch {
+      // still out of reach: the copy stays
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") ask();
+  });
+  window.addEventListener("online", ask);
 }
 
 keepOfflineCopy();

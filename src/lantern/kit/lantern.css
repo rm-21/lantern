@@ -28,6 +28,10 @@
   --lt-radius: 4px;
   --lt-radius-frame: 6px;
   --lt-font-small: 0.8rem;
+  --lt-button-size: 2.25rem; /* a button's least height, and a symbol button's width */
+  --lt-icon-size: 1.1rem; /* a symbol's drawing in its button */
+  /* from a symbol button's edge to its drawing's */
+  --lt-icon-inset: calc((var(--lt-button-size) - var(--lt-icon-size)) / 2);
   --lt-card-width: min(26rem, calc(100vw - 2rem)); /* the thread card, under its passage */
   --lt-quick: 0.15s; /* hover: colour, lift */
   --lt-pace: 0.25s; /* everything that opens, turns, slides or rises */
@@ -369,7 +373,7 @@ body[data-md-color-scheme] {
   background: var(--lt-background);
   color: var(--lt-text);
   cursor: pointer;
-  min-height: 2.25rem;
+  min-height: var(--lt-button-size);
 }
 
 .lt-button.lt-primary {
@@ -406,7 +410,7 @@ body[data-md-color-scheme] {
 .lt-card {
   position: fixed;
   right: var(--lt-space-4);
-  bottom: calc(var(--lt-space-4) + 2.25rem + var(--lt-space-2));
+  bottom: calc(var(--lt-space-4) + var(--lt-button-size) + var(--lt-space-2));
   z-index: 6;
   width: var(--lt-card-width);
   max-height: min(75vh, 40rem);
@@ -453,12 +457,56 @@ body[data-md-color-scheme] {
 .lt-card-head {
   display: flex;
   align-items: center;
-  gap: var(--lt-space-2);
-  padding: var(--lt-space-2) var(--lt-space-2) 0 var(--lt-space-4);
+  gap: var(--lt-space-1);
+  padding: var(--lt-space-2) var(--lt-space-4) 0;
+}
+
+/* The drawings at either end, not their buttons, line up with the text below: the buttons reach
+   past them. */
+.lt-card-head .lt-icon,
+.lt-format .lt-icon:first-child {
+  margin-left: calc(-1 * var(--lt-icon-inset));
 }
 
 .lt-card-head .lt-close {
-  margin-left: auto;
+  margin: 0 calc(-1 * var(--lt-icon-inset)) 0 auto;
+}
+
+/* Over the list the head holds only Close: it sits in the corner, beside the list's first line, and
+   that line keeps clear of it. */
+.lt-card[data-view="list"] .lt-card-head {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+}
+
+.lt-card[data-view="list"] .lt-close {
+  background: var(--lt-card); /* the list scrolls under it */
+}
+
+.lt-card[data-view="list"] .lt-card-body {
+  /* a first line of text level with Close (a thread list lifts its box's padding, below) */
+  padding-top: calc(var(--lt-space-2) + var(--lt-button-size) / 2 - 0.5lh);
+}
+
+.lt-card[data-view="list"] .lt-card-body > :first-child {
+  margin-top: 0;
+}
+
+.lt-card[data-view="list"] .lt-card-body > .lt-threads:first-child {
+  /* .lt-thread-link's border and padding: its text level with Close */
+  margin-top: calc(-1px - var(--lt-space-2));
+}
+
+/* What sits beside Close keeps clear of it: the first line, and the first thread's box, which reaches
+   up beside Close even under a first heading or summary; the rest of the list keeps the full width. */
+.lt-card[data-view="list"] .lt-card-body > :first-child:not(ul, details),
+.lt-card[data-view="list"] .lt-card-body > details:first-child > summary,
+.lt-card[data-view="list"] .lt-card-body > details:first-child > ul > li:first-child,
+.lt-card[data-view="list"] .lt-card-body > ul:first-child > li:first-child,
+.lt-card[data-view="list"] .lt-card-body > h3:first-child + ul > li:first-child {
+  margin-right: calc(var(--lt-button-size) - var(--lt-icon-inset) + var(--lt-space-2)); /* Close, and a gap */
 }
 
 .lt-card-head h3 {
@@ -476,7 +524,7 @@ body[data-md-color-scheme] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
+  width: var(--lt-button-size);
   padding: 0;
 }
 
@@ -485,8 +533,8 @@ body[data-md-color-scheme] {
 }
 
 .lt-icon svg {
-  width: 1.1rem;
-  height: 1.1rem;
+  width: var(--lt-icon-size);
+  height: var(--lt-icon-size);
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -617,6 +665,7 @@ body[data-md-color-scheme] {
 
 .lt-thread-link {
   display: block;
+  box-sizing: border-box; /* the theme leaves the closed threads' boxes content-box, wider than the card */
   width: 100%;
   text-align: left;
   font: inherit;

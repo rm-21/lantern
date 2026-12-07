@@ -468,6 +468,7 @@ export function startThreads(root) {
     back.hidden = state.view.name === "list";
     number.hidden = state.view.name !== "thread";
     number.textContent = state.view.name === "thread" ? `#${state.view.number}` : "";
+    card.dataset.view = state.view.name;
     body.replaceChildren(...[...notices(), ...view()].filter((part) => part !== null));
     const again = typing === null ? null : document.getElementById(typing.id);
     if (again !== null && !again.disabled) {

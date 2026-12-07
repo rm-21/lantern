@@ -583,6 +583,20 @@ def test_the_text_box_grows_only_downwards_and_stays_in_the_card(site: Site, bro
     assert page.evaluate(inside) == [True, True, True]
 
 
+def first_line_middle(element: Locator) -> float:
+    """Where the middle of an element's first line of text sits on the page, in pixels from the top."""
+    return element.evaluate(
+        """element => {
+          const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+          const letter = document.createRange();
+          letter.setStart(text, 0);
+          letter.setEnd(text, 1);
+          const box = letter.getBoundingClientRect();
+          return box.top + box.height / 2;
+        }"""
+    )
+
+
 def card_box(page: Page) -> FloatRect:
     card = page.locator(".lt-card")
     expect(card).to_have_css("opacity", "1")
@@ -624,7 +638,7 @@ def test_a_threads_card_opens_just_under_its_passage_and_a_press_outside_or_esca
     expect(page.get_by_label("Reply")).to_have_value("draft")  # what was written is kept
 
 
-def test_the_card_stands_off_the_page_in_both_schemes_and_its_buttons_are_named_symbols(
+def test_the_card_stands_off_the_page_in_both_schemes_and_its_symbol_buttons_line_up_with_the_text(
     site: Site, browser: Browser
 ) -> None:
     stored(site, "GitHub allows", suffix="a fixed number of calls")
@@ -633,9 +647,30 @@ def test_the_card_stands_off_the_page_in_both_schemes_and_its_buttons_are_named_
     card = page.locator(".lt-card")
     back = card.get_by_role("button", name="All threads")
     expect(back).to_be_hidden()  # the list is where it goes back to
-    expect(card.get_by_role("heading", name="Threads")).to_have_css("width", "1px")  # for screen readers only
+    expect(card.get_by_role("heading", name="Threads")).to_have_css("width", "1px")  # the title, for screen readers
+    expect(card.locator(".lt-card-head h3")).to_be_hidden()  # no number over the list: Close sits beside it
+    close = card.get_by_role("button", name="Close").bounding_box()
+    first = card.locator(".lt-thread-link").first.bounding_box()
+    assert close is not None
+    assert first is not None
+    assert first_line_middle(card.locator(".lt-quote").first) == pytest.approx(close["y"] + close["height"] / 2, abs=2)
+    assert first["x"] + first["width"] <= close["x"]  # beside the first thread's text, and clear of its box
     page.locator(".lt-mark").first.click()
     expect(back).to_be_visible()
+    expect(card.get_by_role("heading", name="#1")).to_be_visible()
+    # The drawings at either end of the head and the format row line up with the text below them.
+    edges = page.evaluate(
+        """() => {
+          const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+          return [box('.lt-card-head [aria-label="All threads"] svg').left, box(".lt-format svg").left,
+                  box(".lt-card blockquote").left, box(".lt-card textarea").left,
+                  box('.lt-card-head [aria-label="Close"] svg').right, box(".lt-card textarea").right];
+        }"""
+    )
+    back_left, format_left, quote_left, box_left, close_right, box_right = edges
+    assert back_left == pytest.approx(quote_left, abs=1)
+    assert format_left == pytest.approx(box_left, abs=1)
+    assert close_right == pytest.approx(box_right, abs=1)
     for name in ("All threads", "Close", "Send", "Attach", "Done", "Bold", "Italics", "List"):
         button = card.get_by_role("button", name=name, exact=True)
         expect(button).to_have_text("")  # a symbol, named by its label
@@ -1551,6 +1586,63 @@ def test_the_threads_button_opens_and_closes_the_card_and_focus_follows(site: Si
     assert page.evaluate("document.activeElement.textContent") == "Threads (0)"
 
 
+def _no_threads(site: Site) -> str:
+    return "No threads on this page yet"
+
+
+def _only_earlier_threads(site: Site) -> str:
+    stored(site, "a sentence since rewritten", heading="Backing off")
+    return "About an earlier version"
+
+
+def _only_closed_threads(site: Site) -> str:
+    number = stored(site, "GitHub allows", suffix="a fixed number of calls")
+    site.forge.stored[number] = replace(site.forge.stored[number], closure=Closure("done"))
+    return "Closed (1)"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        pytest.param(_no_threads, id="no-threads"),
+        pytest.param(_only_earlier_threads, id="earlier-version-heading"),
+        pytest.param(_only_closed_threads, id="closed-summary"),
+    ],
+)
+def test_over_the_list_close_sits_level_with_its_first_line_and_clear_of_it(
+    site: Site, browser: Browser, shape: Callable[[Site], str]
+) -> None:
+    """Whatever the list starts with (a line, a heading, the closed threads' summary); a thread: the card test."""
+    text = shape(site)
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    page.locator(".lt-toolbar .lt-button", has_text="Threads").click()
+    card = page.get_by_role("complementary", name="Threads")
+    line = card.get_by_text(text)
+    line.wait_for()
+    close = card.get_by_role("button", name="Close").bounding_box()
+    first = line.bounding_box()
+    assert close is not None
+    assert first is not None
+    assert first_line_middle(line) == pytest.approx(close["y"] + close["height"] / 2, abs=2)
+    assert first["x"] + first["width"] <= close["x"]
+    summary = card.locator("summary")
+    if summary.count():
+        summary.click()  # the closed threads, shown: the card grows upwards
+        close = card.get_by_role("button", name="Close").bounding_box()
+        assert close is not None
+    full = card.locator(".lt-card-body").evaluate(
+        "body => body.getBoundingClientRect().right - parseFloat(getComputedStyle(body).paddingRight)"
+    )
+    for link in card.locator(".lt-thread-link").all():
+        box = link.bounding_box()
+        assert box is not None
+        right = box["x"] + box["width"]
+        if box["y"] < close["y"] + close["height"]:  # beside Close: clear of it
+            assert right <= close["x"]
+        else:  # below it: the card's full width
+            assert right == pytest.approx(full, abs=1)
+
+
 def test_threads_that_fail_to_load_offer_to_try_again(site: Site, browser: Browser) -> None:
     page, _ = watched_page(browser, site.base)
     page.route("**/api/threads?*", lambda route: route.abort(), times=1)
@@ -2282,6 +2374,64 @@ def test_a_site_that_stops_answering_is_read_from_the_copy_after_a_short_wait(da
         page.get_by_role("status").filter(has_text="Offline:").wait_for()
         page.wait_for_selector("div.mermaid")
         assert 3.5 < time.monotonic() - started < 10  # one wait for the page; its files come straight from the copy
+
+
+def test_a_page_from_the_copy_loads_from_the_site_once_it_answers_again(data: Path, browser: Browser) -> None:
+    with plain_site((data / build_loop.CURRENT / build_loop.RENDER_DIR / SITE_DIR).resolve()) as (base, server):
+        page, _ = open_page(browser, f"{base}/", service_workers="allow")
+        saved_copy(page)
+        banner = page.locator(".lt-offline")
+        page.context.set_offline(True)
+        page.goto(f"{base}{GALLERY_URL}")
+        banner.wait_for()
+        page.evaluate("window.ltSamePage = true")
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # back in view, still offline
+        page.wait_for_timeout(500)
+        assert page.evaluate("window.ltSamePage") is True  # the copy stays
+        page.context.set_offline(False)
+        page.evaluate(
+            """() => {
+              Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+              document.dispatchEvent(new Event('visibilitychange'));
+            }"""
+        )  # the page going out of view: nothing to show, so nothing asked
+        page.wait_for_timeout(500)
+        assert page.evaluate("window.ltSamePage") is True
+        page.evaluate("delete document.visibilityState")
+        server.missing.add("/offline.json")  # reached, but answering an error: a proxy whose site is down
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_timeout(500)
+        assert page.evaluate("window.ltSamePage") is True
+        server.missing.clear()
+        page.evaluate("window.dispatchEvent(new Event('online'))")  # the connection is back, as the browser says
+        expect(banner).to_have_count(0)
+        page.get_by_role("heading", level=1).wait_for()
+        # A phone resuming the app from the home screen: no online event, only the page back in view.
+        server.hang.set()
+        page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
+        banner.wait_for()
+        page.evaluate(
+            """() => {
+              window.ltSamePage = true;
+              const ask = window.fetch;
+              window.fetch = (...request) => ask(...request).catch((error) => {
+                window.ltGaveUp = error.name;
+                throw error;
+              });
+              document.dispatchEvent(new Event('visibilitychange'));
+            }"""
+        )  # asked, and never answered: given up after a while, so it holds no connection
+        page.wait_for_function("window.ltGaveUp === 'TimeoutError'", polling=100, timeout=10_000)
+        assert page.evaluate("window.ltSamePage") is True
+        server.hang.clear()
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # asked again: the site answers
+        expect(banner).to_have_count(0)
+        server.hang.set()
+        page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
+        server.hang.clear()
+        page.get_by_role("link", name="Try again").click()
+        expect(banner).to_have_count(0)
+        assert page.url == f"{base}{GALLERY_URL}"
 
 
 def test_a_new_build_replaces_the_copy_fetching_only_what_changed(data: Path, browser: Browser, tmp_path: Path) -> None:
