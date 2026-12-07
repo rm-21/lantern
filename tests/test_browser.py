@@ -386,6 +386,27 @@ def test_a_text_diagram_in_box_drawing_lines_up_with_plain_characters(site: Site
     assert watched.problems == []
 
 
+def test_every_scrollbar_is_thin_and_faint(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
+    scrollbars = """() => {
+      const faint = getComputedStyle(document.body).getPropertyValue('--lt-faint').trim();
+      const probe = document.createElement('i');
+      probe.style.color = faint;
+      document.body.append(probe);
+      const ink = getComputedStyle(probe).color;
+      probe.remove();
+      const all = [document.documentElement, ...document.body.querySelectorAll('*')];
+      return [
+        [...new Set(all.map(e => getComputedStyle(e).scrollbarWidth))],
+        getComputedStyle(document.documentElement).scrollbarColor,
+        `${ink} rgba(0, 0, 0, 0)`,
+      ];
+    }"""
+    widths, page_colours, faint = page.evaluate(scrollbars)
+    assert widths == ["thin"]
+    assert page_colours == faint
+
+
 def test_a_foldable_callout_wears_the_kits_chevron_not_the_themes_icon(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
     callout = """() => {

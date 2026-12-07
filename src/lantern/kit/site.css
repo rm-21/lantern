@@ -51,6 +51,13 @@ body[data-md-color-scheme][data-md-color-primary] {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Every scrollbar is thin, in the faint ink, on no track: the page's, the card's, a wide table's.
+   The theme does this only for code and the sidebars, whose rules outweigh this one. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--lt-faint) transparent;
+}
+
 /* The search dialog draws in a shadow root from these rgb triplets, which CSS can't derive from the
    tokens: foreground is --lt-text and background-subtle --lt-surface; keep them in step. */
 body[data-md-color-scheme="default"][data-md-color-primary] {
