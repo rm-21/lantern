@@ -27,13 +27,17 @@ them, but only when each stands alone. Never pass `dangerouslyDisableSandbox`: i
 4. **Commit**, if the tree is not clean.
    - Bump the version to the next patch release (`0.1.8` → `0.1.9`): the `version` in
      `pyproject.toml`, the `lantern` package's `version` in `uv.lock`, and the tag in README.md's
-     `uv tool install ...@v<version>` line. Skip this if the branch is itself a version bump.
+     `uv tool install ...@v<version>` line. Skip this if the branch is itself a version bump, or if
+     nothing a user installs changes: a change only to `.claude/`, `.github/`, tests or the repo's own
+     tooling ships without a bump, and step 9 (Release) is skipped.
    - `git add -A`, then read `git diff --cached --stat` and the diff itself. Stop and ask if a
      staged file looks like a secret: an env file, a key, a token, or `.claude/settings.local.json`.
    - Write the message to a file in the scratchpad, then `git commit -F <file>`. The subject says
      what the change does, under 72 characters; the body names the version, says why, and the main facts (counts,
      decisions with their date). End with the commit attribution lines the session gives.
-5. **Push.** `git push -u origin <branch>`.
+5. **Push.** `git push origin <branch>`. No `-u`: recording the upstream writes `.git/config`, which
+   the sandbox blocks, leaving an empty `.git/config.lock` behind; the branch is deleted on merge, so it
+   needs no upstream.
 6. **PR.** Write the body to a file in the scratchpad, then
    `gh pr create --base main --head <branch> --title "<title>" --body-file <file>`. The body
    lists what changed and the checks run, and ends with the PR attribution lines the session
