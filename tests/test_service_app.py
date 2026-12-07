@@ -612,12 +612,12 @@ def test_a_closure_saying_how_it_was_resolved_is_sent(api: Client) -> None:
 
 def test_a_message_from_github_is_cleaned(api: Client) -> None:
     started(api)
-    api.forge.add_message(1, "<script>alert(1)</script> [x](https://example.com) \u202eevil", "claude")
+    api.forge.add_message(1, "<script>alert(1)</script> [x](javascript:alert(1)) \u202eevil", "claude")
     [thread] = json.loads(api.get(f"/api/threads?note={NOTE}").body)["threads"]
     assert thread["messages"][1]["author"] == "claude"  # an agent's reply keeps its name
     html = thread["messages"][1]["html"]
     assert "<script>" not in html
-    assert "example.com" not in html
+    assert "href" not in html  # a script link stays text
     assert "‮" not in html
 
 

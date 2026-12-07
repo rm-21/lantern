@@ -2,11 +2,11 @@
 
 Messages are Markdown written in a thread, by you on the page, by an agent, or by anyone with the
 token on GitHub's own site, so their text is untrusted. Only a small subset renders: paragraphs,
-emphasis, code, lists, links within the site, and images attached to the thread (an image from
-anywhere else keeps only its words). ``nh3`` then cleans the HTML against a pinned
-allowlist, and invisible characters (every Unicode format character: bidi controls, zero-width
-joiners and spaces) are removed from the result, including any an HTML entity such as ``&#8238;``
-turned into one.
+emphasis, code, lists, links within the site or to an ``http(s)://`` address, and images attached to
+the thread (an image from anywhere else keeps only its words). ``nh3`` then cleans the HTML against
+a pinned allowlist, and invisible characters (every Unicode format character: bidi controls,
+zero-width joiners and spaces) are removed from the result, including any an HTML entity such as
+``&#8238;`` turned into one.
 """
 
 import html
@@ -44,6 +44,8 @@ _DROPPED_BY_BROWSERS = str.maketrans("", "", "\t\n\r")
 """Characters a browser removes from anywhere in an address before reading it."""
 _TRIMMED_BY_BROWSERS = "".join(map(chr, range(0x21)))
 """Characters a browser trims from either end of an address: control characters and the space."""
+_WEB = {"http", "https"}
+"""The schemes a link to another site may have."""
 _INVISIBLE = "Cf"
 """The Unicode category of invisible formatting characters, bidi controls among them."""
 
@@ -73,25 +75,25 @@ def message_html(text: str) -> str:
         text: The message, as the forge returns it.
 
     Returns:
-        HTML holding only the allowed tags, with links that stay on the site.
+        HTML holding only the allowed tags, with links that stay on the site or go to a web address.
     """
     cleaned = nh3.clean(
         _markdown.render(text),
         tags=_TAGS,
         attributes=_ATTRIBUTES,
         attribute_filter=_kept,
-        url_schemes=set(),
+        url_schemes=_WEB,
     )
     return visible(cleaned)
 
 
 def _kept(tag: str, attribute: str, value: str) -> str | None:
-    """Keep an attribute unless it is a link off the site, or an image's source other than an attached image."""
+    """Keep an attribute, unless it is a link :func:`_kept_link` refuses or an image other than an attached one."""
     if tag == "img" and attribute == "src":
         return value if _attached_image(value) else None
     if attribute != "href":
         return value
-    return _same_site_link(value)
+    return _kept_link(value)
 
 
 def _attached_image(address: str) -> bool:
@@ -100,13 +102,15 @@ def _attached_image(address: str) -> bool:
     return address.startswith(attachments.URL_PREFIX) and kind is not None and kind.shown
 
 
-def _same_site_link(value: str) -> str | None:
-    r"""The address, unless it leads off the site.
+def _kept_link(value: str) -> str | None:
+    r"""The address, if it stays on the site or names a web address in full (``https://host/...``).
 
     nh3 counts ``//host`` as relative; browsers also read ``///host`` and ``/\host`` as another
     host, drop tabs and line breaks from addresses, and trim control characters and spaces from
     their ends, before reading them.
     """
     address = value.translate(_DROPPED_BY_BROWSERS).strip(_TRIMMED_BY_BROWSERS)
-    off_site = urlsplit(address).scheme or address.startswith("//") or "\\" in address
-    return None if off_site else value
+    parts = urlsplit(address)
+    if parts.scheme:
+        return value if parts.scheme.lower() in _WEB and parts.hostname else None
+    return None if address.startswith("//") or "\\" in address else value

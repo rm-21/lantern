@@ -83,17 +83,25 @@ def test_links_within_the_site_are_kept(href: str) -> None:
 
 @pytest.mark.parametrize(
     "href",
+    ["https://example.com/", "http://example.com/a?b=1#c", "HTTPS://example.com/", "https://example.com/a%28b%29"],
+)
+def test_web_links_to_other_sites_are_kept(href: str) -> None:
+    assert message_html(f"[x]({href})") == f'<p><a href="{href}" rel="noopener noreferrer">x</a></p>\n'
+
+
+@pytest.mark.parametrize(
+    "href",
     [
-        "https://example.com/",
-        "http://example.com/",
         "//example.com/",
         "///example.com/",
         "mailto:someone@example.com",
-        "HTTPS://example.com/",
+        "ftp://example.com/",
+        "https:/example.com/",
+        "https://",
     ],
 )
-def test_links_off_the_site_lose_their_address(href: str) -> None:
-    assert message_html(f"[x]({href})") == '<p><a rel="noopener noreferrer">x</a></p>\n'
+def test_other_links_off_the_site_lose_their_address(href: str) -> None:
+    assert message_html(f"[x](<{href}>)") == '<p><a rel="noopener noreferrer">x</a></p>\n'
 
 
 @pytest.mark.parametrize("href", ["javascript:alert(1)", "vbscript:x", "JaVaScRiPt:alert(1)", "data:text/html,hi"])
@@ -115,7 +123,9 @@ def test_a_backslash_in_a_link_is_escaped_into_the_path() -> None:
         "/\r/example.com",
         " //example.com",
         "\x01//example.com",
-        "https://x",
+        "ftp://x",
+        "java\tscript:alert(1)",
+        "https:x",
     ],
 )
 def test_the_link_filter_refuses_what_browsers_read_as_another_host(value: str) -> None:

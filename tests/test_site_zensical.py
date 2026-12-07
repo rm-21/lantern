@@ -367,6 +367,7 @@ def test_the_site_carries_the_kit(site: Path) -> None:
         "site.css",
         "threads.js",
         "vendor",
+        "writing.js",
     }
     assert (kit / "vendor" / "mermaid" / "mermaid.min.js").is_file()
     assert 'type="module" src="../../lantern/kit/lantern.js"' in html(site, "/orbit/a/")

@@ -6,6 +6,8 @@
 // and closed with Done; a press outside it, or Escape, closes the card. Threads (n) lists them all.
 // At phone width the card is a sheet over the bottom of the screen. Files are attached by Attach,
 // by pasting or by dropping them on the text box: each is sent first, then linked from the text.
+// The text box writes Markdown as you go (writing.js); the Bold, Italics and List buttons over it do
+// the same by touch. The card's buttons are symbols, each named by its label.
 //
 // Anchoring follows the W3C "text quote" idea. The quote, prefix and suffix are taken from the
 // rendered text, NFC-normalised with whitespace collapsed; prefix and suffix stop at the edges of
@@ -13,6 +15,8 @@
 // into one is trimmed. A thread is found again by its quote, its prefix and suffix choosing between
 // repeats; failing that, it is listed under its heading's name, or with none, "about an earlier
 // version".
+
+import { EMPHASES, emphasise, pasteLink, pressed, toggleList } from "./writing.js";
 
 const CONTEXT_CHARS = 64; // how much of the text around a passage the prefix and suffix keep
 const PASSAGE_CHARS = 500; // the longest quote the service takes (threads.PASSAGE_CHARS)
@@ -282,6 +286,30 @@ function make(tag, attributes = {}, ...children) {
   return element;
 }
 
+const ICONS = {
+  send: "M12 19V5M5 12l7-7 7 7",
+  attach: "m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 1 1 5.7 5.7l-8.6 8.5a2 2 0 0 1-2.8-2.8l8.5-8.5",
+  done: "M20 6 9 17l-5-5",
+  retry: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",
+  close: "M18 6 6 18M6 6l12 12",
+  back: "M19 12H5M12 19l-7-7 7-7",
+  bold: "M6 12h8a4 4 0 0 0 0-8H6zm0 0h9a4 4 0 0 1 0 8H6z",
+  italics: "M19 4h-9M14 20H5M15 4 9 20",
+  list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
+};
+
+/** A button drawn as a symbol from ICONS (the card's tests look at each); `label` names it for screen readers and shows on hover. */
+function iconButton(icon, label, attributes = {}) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[icon]);
+  svg.append(path);
+  const { class: kind = "", ...rest } = attributes;
+  return make("button", { type: "button", ...rest, class: `lt-button lt-icon ${kind}`.trim(), "aria-label": label, title: rest.title ?? label }, svg);
+}
+
 /** Where a thread stands (DESIGN.md §3.5): open, or your turn when someone else spoke last; or how it was closed. */
 function standing(thread) {
   const { closure } = thread;
@@ -311,12 +339,14 @@ export function startThreads(root) {
   };
 
   const status = make("p", { class: "lt-visually-hidden", role: "status", "aria-live": "polite" });
-  const heading = make("h2", { id: "lt-card-title", tabindex: "-1", text: "Threads" });
+  const heading = make("h2", { id: "lt-card-title", class: "lt-visually-hidden", tabindex: "-1", text: "Threads" });
+  const back = iconButton("back", "All threads", { hidden: true, onclick: () => show({ name: "list" }) });
+  const number = make("h3", { hidden: true }); // the thread shown's number
   const body = make("div", { class: "lt-card-body" });
   const card = make(
     "aside",
     { class: "lt-card", "aria-labelledby": "lt-card-title", hidden: true },
-    make("div", { class: "lt-card-head" }, heading, make("button", { class: "lt-button", type: "button", text: "Close", onclick: () => close() })),
+    make("div", { class: "lt-card-head" }, heading, back, number, iconButton("close", "Close", { class: "lt-close", onclick: () => close() })),
     status,
     body,
   );
@@ -435,6 +465,9 @@ export function startThreads(root) {
     renderMarks();
     if (card.hidden) return;
     const typing = document.activeElement?.tagName === "TEXTAREA" && card.contains(document.activeElement) ? document.activeElement : null;
+    back.hidden = state.view.name === "list";
+    number.hidden = state.view.name !== "thread";
+    number.textContent = state.view.name === "thread" ? `#${state.view.number}` : "";
     body.replaceChildren(...[...notices(), ...view()].filter((part) => part !== null));
     const again = typing === null ? null : document.getElementById(typing.id);
     if (again !== null && !again.disabled) {
@@ -517,15 +550,39 @@ export function startThreads(root) {
     );
   }
 
-  /** A form to write in, sending with `button`; `others`, more buttons, sit beside it and the Attach button. */
+  /** A form to write in under Bold, Italics and List, sending with `button`; `others`, more buttons, sit beside it and Attach. */
   function form(key, label, button, send, ...others) {
     const id = "lt-text"; // the card shows one form at a time
-    const text = make("textarea", { id, name: "text", required: true, readonly: state.sending, oninput: (event) => state.drafts.set(key, event.target.value) });
+    const text = make("textarea", {
+      id,
+      name: "text",
+      required: true,
+      readonly: state.sending,
+      placeholder: "**bold**, *italics*, - a list, `code`, [a link](https://…)",
+      oninput: (event) => state.drafts.set(key, event.target.value),
+    });
+    text.addEventListener("keydown", (event) => {
+      if (pressed(text, event)) event.preventDefault();
+    });
     text.value = state.drafts.get(key) ?? "";
+    const format = (icon, name, title, apply) =>
+      iconButton(icon, name, {
+        title,
+        disabled: state.sending,
+        onmousedown: (event) => event.preventDefault(), // the box keeps its focus and selection
+        onclick: () => {
+          text.focus();
+          apply(text);
+        },
+      });
+    const formats = [
+      ...EMPHASES.map(({ key, mark, icon, name }) => format(icon, name, `${name} (Ctrl or ⌘ ${key.toUpperCase()})`, (box) => emphasise(box, mark))),
+      format("list", "List", "List (Tab and Shift+Tab nest it)", toggleList),
+    ];
     const failed = state.failure?.key === key ? state.failure : null;
     const refused = state.failure?.key === `attach ${key}` ? state.failure : null;
     const attaching = state.attaching.get(key) ?? 0;
-    const submit = make("button", { class: "lt-button lt-primary", type: "submit", text: failed ? "Retry" : button, disabled: state.sending || attaching > 0 || state.unavailable !== null });
+    const submit = iconButton(failed ? "retry" : "send", failed ? "Retry" : button, { class: "lt-primary", type: "submit", disabled: state.sending || attaching > 0 || state.unavailable !== null });
     const files = make("input", {
       class: "lt-file-input",
       type: "file",
@@ -535,11 +592,14 @@ export function startThreads(root) {
       "aria-hidden": "true",
       onchange: (event) => [...event.target.files].forEach((file) => attach(key, file)),
     });
-    const attachButton = make("button", { class: "lt-button", type: "button", text: "Attach", title: "Attach images, PDFs or text files (or paste or drop them on the box)", disabled: state.sending || state.unavailable !== null, onclick: () => files.click() });
+    const attachButton = iconButton("attach", "Attach", { title: "Attach images, PDFs or text files (or paste or drop them on the box)", disabled: state.sending || state.unavailable !== null, onclick: () => files.click() });
     const dropped = (list) => [...(list ?? [])]; // a FileList, of what was pasted or dropped
     text.addEventListener("paste", (event) => {
       const pasted = dropped(event.clipboardData?.files);
-      if (!pasted.length) return; // text pastes as text
+      if (!pasted.length) {
+        if (pasteLink(text, event.clipboardData?.getData("text/plain") ?? "")) event.preventDefault();
+        return; // other text pastes as text
+      }
       event.preventDefault();
       pasted.forEach((file) => attach(key, file));
     });
@@ -561,6 +621,7 @@ export function startThreads(root) {
         },
       },
       make("label", { for: id, text: label }),
+      make("div", { class: "lt-format", role: "toolbar", "aria-label": "Formatting" }, ...formats),
       text,
       attaching > 0 ? make("p", { class: "lt-muted", text: attaching === 1 ? "Attaching a file…" : `Attaching ${attaching} files…` }) : null,
       (failed ?? refused) ? make("p", { class: "lt-error", role: "alert", text: (failed ?? refused).message }) : null,
@@ -619,7 +680,6 @@ export function startThreads(root) {
           clearSelection();
           return { name: "thread", number: thread.number };
         }),
-        make("button", { class: "lt-button", type: "button", text: "Cancel", onclick: () => show({ name: "list" }) }),
       ),
     ];
   }
@@ -637,8 +697,6 @@ export function startThreads(root) {
     const earlier = spot?.marks?.length ? null : make("p", { class: "lt-muted", text: "About an earlier version of the page: this passage isn't in it any more." });
     const closed = thread.open ? null : make("p", { class: "lt-muted", text: `Closed (${standing(thread)}). Writing again reopens it.` });
     return [
-      make("button", { class: "lt-button", type: "button", text: "← All threads", onclick: () => show({ name: "list" }) }),
-      make("h3", { text: `#${thread.number}` }),
       earlier,
       make("blockquote", { text: thread.quote }),
       ...messages,
@@ -652,10 +710,8 @@ export function startThreads(root) {
           return state.view;
         }),
         thread.open
-          ? make("button", {
-              class: "lt-button",
-              type: "button",
-              text: "Done",
+          ? iconButton("done", "Done", {
+              title: "Done: close the thread",
               disabled: state.sending || state.unavailable !== null,
               onclick: () =>
                 send(`done-${thread.number}`, "Thread closed.", async () => {
