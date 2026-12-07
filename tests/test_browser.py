@@ -624,6 +624,32 @@ def test_a_threads_card_opens_just_under_its_passage_and_a_press_outside_or_esca
     expect(page.get_by_label("Reply")).to_have_value("draft")  # what was written is kept
 
 
+def test_the_card_stands_off_the_page_in_both_schemes_and_its_buttons_are_named_symbols(
+    site: Site, browser: Browser
+) -> None:
+    stored(site, "GitHub allows", suffix="a fixed number of calls")
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
+    page.locator(".lt-toolbar .lt-button", has_text="Threads").click()
+    card = page.locator(".lt-card")
+    back = card.get_by_role("button", name="All threads")
+    expect(back).to_be_hidden()  # the list is where it goes back to
+    expect(card.get_by_role("heading", name="Threads")).to_have_css("width", "1px")  # for screen readers only
+    page.locator(".lt-mark").first.click()
+    expect(back).to_be_visible()
+    for name in ("All threads", "Close", "Send", "Attach", "Done", "Bold", "Italics", "List"):
+        button = card.get_by_role("button", name=name, exact=True)
+        expect(button).to_have_text("")  # a symbol, named by its label
+        expect(button.locator("svg path")).to_have_attribute("d", re.compile(r"^[Mm]"))  # drawn, not d="undefined"
+        assert button.get_attribute("title"), name  # and its name on hover
+    background = "element => getComputedStyle(element).backgroundColor"
+    for scheme in ("default", "slate"):
+        page.evaluate(f"document.body.setAttribute('data-md-color-scheme', '{scheme}')")
+        assert card.evaluate(background) != page.locator("body").evaluate(background), scheme
+    back.click()
+    expect(card.locator(".lt-threads")).to_be_visible()
+    expect(back).to_be_hidden()
+
+
 def test_a_new_threads_card_opens_under_the_selection_and_moves_to_its_passage(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{NOTE_URL}", viewport={"width": 1280, "height": 800})
     select(page, "the service counts its calls", 1)
@@ -695,7 +721,9 @@ def test_a_picked_file_is_sent_linked_from_the_text_and_shown_in_the_message(sit
     page.get_by_role("button", name="Send").click()
     shown = page.locator(".lt-message-body a > img")
     expect(shown).to_have_attribute("src", f"/api/files/{name}")
-    assert shown.evaluate("image => image.naturalWidth") == 1  # served, and allowed by the page's policy
+    assert (
+        shown.evaluate("image => image.decode().then(() => image.naturalWidth)") == 1
+    )  # served, and allowed by the page's policy
     expect(page.locator(".lt-message-body a", has_text="notes.log")).to_have_attribute("href", f"/api/files/{log}")
     assert site.forge.files[table] == b"a,b\n"
 
@@ -751,6 +779,240 @@ def test_a_file_lands_in_the_form_it_was_attached_in_though_another_is_open_when
     expect(page.get_by_label("Your question")).to_have_value(
         f"![chart.png](/api/files/{hashlib.sha256(PNG).hexdigest()}.png) "
     )
+
+
+def test_the_text_box_continues_and_indents_lists_and_ends_them_on_an_empty_item(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    box.click()
+    keys = page.keyboard
+    keys.type("Steps:")
+    keys.press("Enter")  # not in a list: a new line, nothing more
+    keys.type("- one")
+    keys.press("Enter")
+    keys.type("two")
+    keys.press("Enter")
+    keys.press("Tab")
+    keys.type("under two")
+    keys.press("Enter")
+    keys.type("and again")
+    keys.press("Enter")
+    keys.press("Shift+Tab")
+    keys.type("three")
+    keys.press("Enter")
+    keys.press("Enter")  # an empty item ends the list
+    keys.type("Then:")
+    expect(box).to_have_value("Steps:\n- one\n- two\n  - under two\n  - and again\n- three\nThen:")
+    box.fill("")
+    keys.type("1. first")
+    keys.press("Enter")
+    keys.type("second")
+    keys.press("Enter")
+    keys.press("Tab")  # a numbered item nested starts its own list at 1
+    keys.type("a")
+    keys.press("Enter")
+    keys.type("b")
+    keys.press("Enter")
+    keys.press("Shift+Tab")  # and out again, it follows the item it was under
+    keys.type("third")
+    keys.press("Home")
+    keys.press("Enter")  # before the marker: a plain new line
+    expect(box).to_have_value("1. first\n2. second\n   1. a\n   2. b\n\n3. third")
+    focused = "document.activeElement.id"
+    box.fill("- only")
+    keys.press("Tab")  # nothing above to go under: Tab moves on, as it does outside a list
+    assert page.evaluate(focused) != "lt-text"
+    choose = "([start, end]) => document.getElementById('lt-text').setSelectionRange(start, end)"
+    for text, key, start, end in (
+        ("- top", "Shift+Tab", 5, 5),  # as far out as it goes
+        ("- a\n  - b", "Tab", 9, 9),  # under a already, and nothing at its level to go under
+        ("- a\n- b\n- c", "Tab", 4, 11),  # over more than one line
+        ("plain", "Shift+Tab", 5, 5),
+    ):
+        box.fill(text)
+        page.evaluate(choose, [start, end])
+        keys.press(key)
+        assert page.evaluate(focused) != "lt-text", text
+        expect(box).to_have_value(text)
+        box.focus()
+    box.fill("1. a\n   1. x\n2. y")
+    keys.press("Tab")  # under a, after the item already there
+    expect(box).to_have_value("1. a\n   1. x\n   2. y")
+    for key in ("Control+Enter", "Alt+Enter", "Control+Tab", "Alt+Tab"):
+        box.fill("- one\n- two")
+        keys.press(key)  # with another modifier, the key is the browser's
+        assert "two\n-" not in box.input_value(), key  # no next item
+        assert "\n  - two" not in box.input_value(), key  # nor nested
+        box.focus()
+    box.fill("- one")
+    box.evaluate(
+        """box => box.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }),
+        )"""
+    )  # Enter that picks a word in an input method's list is the input method's
+    expect(box).to_have_value("- one")
+    box.fill("- one")
+    keys.press("Shift+Enter")  # a line in the same item
+    keys.type("more")
+    expect(box).to_have_value("- one\nmore")
+
+
+def test_the_text_box_makes_bold_italics_and_links_and_undo_takes_them_back(site: Site, browser: Browser) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    choose = "([start, end]) => document.getElementById('lt-text').setSelectionRange(start, end)"
+    chosen = "(box => box.value.slice(box.selectionStart, box.selectionEnd))(document.getElementById('lt-text'))"
+    box.fill("make it bold ")
+    page.evaluate(choose, [8, 13])  # with the space a double-click takes
+    page.keyboard.press("Control+b")
+    expect(box).to_have_value("make it **bold** ")
+    assert page.evaluate(chosen) == "bold"
+    page.keyboard.press("Control+b")  # again: off
+    expect(box).to_have_value("make it bold ")
+    page.keyboard.press("Meta+i")
+    expect(box).to_have_value("make it *bold* ")
+    page.keyboard.press("Control+b")  # italics made bold too
+    expect(box).to_have_value("make it ***bold*** ")
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+z")
+    expect(box).to_have_value("make it bold ")  # each a step Undo takes back
+    box.fill("make it bold")
+    page.evaluate(choose, [7, 12])  # the space before it too
+    for key in ("Control+Shift+b", "Control+Alt+b"):
+        page.keyboard.press(key)  # with another modifier, the key is the browser's
+        expect(box).to_have_value("make it bold")
+    page.keyboard.press("Control+b")
+    expect(box).to_have_value("make it **bold**")
+    box.fill("**bold**")
+    page.evaluate(choose, [2, 6])
+    page.keyboard.press("Control+i")  # bold's stars aren't italics'
+    expect(box).to_have_value("***bold***")
+    page.keyboard.press("Control+i")  # and off again, from bold and italics both
+    expect(box).to_have_value("**bold**")
+    box.fill("")
+    page.keyboard.press("Control+i")
+    page.keyboard.type("x")
+    expect(box).to_have_value("*x*")
+    paste = """([text, start, end]) => {
+      const box = document.getElementById("lt-text");
+      box.setSelectionRange(start, end);
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }"""
+    box.fill("see the [old] docs")
+    page.evaluate(paste, [" https://example.com/a_(b) ", 4, 13])
+    expect(box).to_have_value("see [the \\[old\\]](https://example.com/a_%28b%29) docs")  # each bracket escaped
+    box.fill("see docs here")
+    page.evaluate(paste, ["https://example.com/", 4, 9])  # the space a double-click takes stays outside
+    expect(box).to_have_value("see [docs](https://example.com/) here")
+    box.fill("C:\\ and more")
+    page.evaluate(paste, ["https://example.com/", 0, 3])
+    expect(box).to_have_value(
+        "[C:\\\\](https://example.com/) and more"
+    )  # a backslash at the end can't escape the bracket
+    for text, start, end in (("https://example.com/", 0, 0), ("not a link", 0, 3), ("https://example.com/", 0, 9)):
+        box.fill("see it\nhere")
+        page.evaluate(paste, [text, start, end])  # no text chosen, not a link, or over a line's end: pasted as usual
+        expect(box).to_have_value("see it\nhere")  # the test's paste isn't trusted, so the browser adds nothing
+    box.fill("draft **kept**")
+    page.keyboard.press("End")
+    page.keyboard.press(
+        "Control+i"
+    )  # adds a pair of stars after the bold run: a change the helps made, kept like typing
+    page.keyboard.press("Escape")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    expect(box).to_have_value("draft **kept****")
+
+
+def test_where_the_browser_cant_edit_as_typing_does_the_helps_still_edit_and_keep_the_draft(
+    site: Site, browser: Browser
+) -> None:
+    page, _ = open_page(browser, f"{site.base}{NOTE_URL}")
+    page.evaluate("document.execCommand = () => false")  # no insertText in a text box
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.get_by_label("Your question")
+    box.click()
+    page.keyboard.type("- one")
+    page.keyboard.press("Enter")
+    page.keyboard.type("two")
+    page.keyboard.press("Control+a")
+    page.keyboard.press("Control+b")
+    expect(box).to_have_value("**- one\n- two**")
+    assert page.evaluate("(box => [box.selectionStart, box.selectionEnd])(document.getElementById('lt-text'))") == [
+        2,
+        13,
+    ]
+    page.keyboard.press("Escape")
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    expect(box).to_have_value("**- one\n- two**")  # each change came as an input event, so the draft kept it
+
+
+def test_the_bold_italics_and_list_buttons_format_by_touch(site: Site, browser: Browser) -> None:
+    page, _ = open_page(
+        browser, f"{site.base}{NOTE_URL}", viewport={"width": 375, "height": 700}, has_touch=True, is_mobile=True
+    )
+    select(page, "GitHub allows")
+    page.get_by_role("button", name="Discuss", exact=True).click()
+    box = page.locator("#lt-text")
+    tools = page.get_by_role("toolbar", name="Formatting")
+    choose = "([start, end]) => document.getElementById('lt-text').setSelectionRange(start, end)"
+    box.fill("make it bold")
+    page.evaluate(choose, [8, 12])
+    tools.get_by_role("button", name="Bold").tap()
+    expect(box).to_have_value("make it **bold**")
+    tools.get_by_role("button", name="Italics").tap()  # the box kept its selection: the same word
+    expect(box).to_have_value("make it ***bold***")
+    tools.get_by_role("button", name="Bold").tap()
+    expect(box).to_have_value("make it *bold*")
+    assert page.evaluate("document.activeElement.id") == "lt-text"  # and its focus, so typing goes on
+    box.fill("one\ntwo\n- three")
+    page.evaluate(choose, [0, 9])
+    tools.get_by_role("button", name="List").tap()  # lines not yet items become items
+    expect(box).to_have_value("- one\n- two\n- three")
+    page.evaluate(choose, [3, 3])
+    tools.get_by_role("button", name="List").tap()  # all items: plain again, the caret's line only
+    expect(box).to_have_value("one\n- two\n- three")
+    box.fill("one\n\ntwo")
+    page.evaluate(choose, [0, 8])
+    tools.get_by_role("button", name="List").tap()  # a blank line between stays blank
+    expect(box).to_have_value("- one\n\n- two")
+    tools.get_by_role("button", name="List").tap()
+    expect(box).to_have_value("one\n\ntwo")
+    box.fill("- one\n- two\nthree")
+    page.evaluate(choose, [0, 12])  # a selection up to a line's start leaves that line be
+    tools.get_by_role("button", name="List").tap()
+    expect(box).to_have_value("one\ntwo\nthree")
+    box.fill("by keys")
+    page.evaluate(choose, [3, 7])
+    tools.get_by_role("button", name="Italics").focus()
+    page.keyboard.press("Enter")  # from the keyboard too: the box takes the focus back
+    expect(box).to_have_value("by *keys*")
+    page.keyboard.press("Control+z")  # made in the box, as typing is, so Undo takes it back
+    expect(box).to_have_value("by keys")
+    box.fill("plain words")
+    page.evaluate(choose, [5, 5])
+    tools.get_by_role("button", name="List").tap()  # the caret stays by its word
+    page.keyboard.type("+")
+    expect(box).to_have_value("- plain+ words")
+    box.fill("\nafter")
+    page.evaluate(choose, [0, 0])
+    tools.get_by_role("button", name="List").tap()  # on an empty first line
+    page.keyboard.type("x")
+    expect(box).to_have_value("- x\nafter")
+    box.fill("")
+    tools.get_by_role("button", name="List").tap()
+    page.keyboard.type("first")
+    expect(box).to_have_value("- first")
+    for name in ("Bold", "Italics", "List"):
+        assert tools.get_by_role("button", name=name).get_attribute("title"), name
 
 
 def test_a_file_too_large_or_refused_by_the_service_says_why_and_a_dropped_file_is_attached(
@@ -1308,7 +1570,7 @@ def test_a_thread_started_before_a_retried_load_is_marked_once(site: Site, brows
     select(page, REPEATED, 1)
     start_thread(page, "Before the retry")
     page.get_by_role("status").filter(has_text="Thread started.").wait_for(state="attached")
-    page.get_by_role("button", name="← All threads").click()
+    page.get_by_role("button", name="All threads").click()
     page.get_by_role("button", name="Try again").click()
     page.get_by_role("complementary", name="Threads").get_by_text(f"“{REPEATED}”").wait_for()
     assert page.locator("mark.lt-mark").count() == 1
@@ -1439,7 +1701,25 @@ def test_the_text_cant_change_while_it_is_being_sent(site: Site, browser: Browse
         if held:
             break
         page.wait_for_timeout(50)
-    assert not page.get_by_label("Your question").is_editable()  # typing now would be lost with the sent draft
+    box = page.get_by_label("Your question")
+    assert not box.is_editable()  # typing now would be lost with the sent draft
+    box.focus()
+    page.evaluate("document.getElementById('lt-text').setSelectionRange(0, 4)")
+    for key in ("Control+b", "Tab", "Enter"):
+        page.keyboard.press(key)  # nor do the writing helps change it
+    box.focus()
+    page.evaluate(
+        """() => {
+          const box = document.getElementById("lt-text");
+          box.setSelectionRange(0, 4);
+          const data = new DataTransfer();
+          data.setData("text/plain", "https://example.com/");
+          box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        }"""
+    )
+    expect(box).to_have_value("Sent once")
+    for name in ("Bold", "Italics", "List"):
+        expect(page.get_by_role("toolbar", name="Formatting").get_by_role("button", name=name)).to_be_disabled()
     held[0].continue_()
     page.get_by_role("status").filter(has_text="Thread started.").wait_for(state="attached")
 
@@ -1474,7 +1754,10 @@ def test_a_failed_send_keeps_the_text_and_offers_retry(site: Site, browser: Brow
     assert page.get_by_label("Your question").input_value() == "Will this arrive?"
     focused = "document.activeElement.id"
     assert page.evaluate(focused) == "lt-text"  # back at the text kept, not lost with the replaced button
-    page.get_by_role("button", name="Retry").click()
+    retry = page.get_by_role("button", name="Retry")
+    expect(retry).to_have_text("")  # a symbol, as Send is
+    expect(retry.locator("svg path")).to_have_attribute("d", re.compile(r"^[Mm]"))
+    retry.click()
     page.get_by_role("status").filter(has_text="Thread started.").wait_for(state="attached")
     assert site.forge.stored[1].messages[0].body == "Will this arrive?"
     assert page.evaluate(focused) == "lt-card-title"

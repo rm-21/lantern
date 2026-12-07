@@ -33,7 +33,7 @@
   --lt-pace: 0.25s; /* everything that opens, turns, slides or rises */
   --lt-slow: 0.7s; /* the logo's flame going out or lighting */
   --lt-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --lt-shadow-soft: rgb(0 0 0 / 20%); /* under the thread card */
+  --lt-shadow-soft: rgb(0 0 0 / 35%); /* under the thread card */
   --lt-shadow: rgb(0 0 0 / 25%); /* under a floating button */
   --lt-shadow-lifted: rgb(0 0 0 / 30%); /* under a hovered one */
 }
@@ -47,6 +47,7 @@
   --lt-faint: #6e5f4e;
   --lt-background: #faf5ee;
   --lt-surface: #f3eadc;
+  --lt-card: #fffdf9; /* the thread card: a sheet lifted off the page */
   --lt-code-background: #f1e7d8;
   --lt-border: #e4d6c2;
   --lt-grid: #e4d6c2;
@@ -86,6 +87,7 @@
   --lt-faint: #a19380;
   --lt-background: #1a1612;
   --lt-surface: #231e19;
+  --lt-card: #2b241e; /* the thread card: a sheet lifted off the page */
   --lt-code-background: #201b16;
   --lt-border: #362d25;
   --lt-grid: #362d25;
@@ -410,11 +412,13 @@ body[data-md-color-scheme] {
   max-height: min(75vh, 40rem);
   display: flex;
   flex-direction: column;
-  background: var(--lt-background);
+  background: var(--lt-card);
   color: var(--lt-text);
   border: 1px solid var(--lt-border);
   border-radius: var(--lt-radius-frame);
-  box-shadow: 0 4px 18px var(--lt-shadow-soft);
+  box-shadow:
+    0 1px 3px var(--lt-shadow-soft),
+    0 10px 32px var(--lt-shadow-soft);
   font-size: 0.75rem;
   --lt-card-away: translateY(6px); /* where it rises from and sinks to */
   transition:
@@ -445,19 +449,21 @@ body[data-md-color-scheme] {
   }
 }
 
+/* Back to the list, the thread's number and Close; the title (Threads) is for screen readers only. */
 .lt-card-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--lt-space-2);
-  padding: var(--lt-space-3) var(--lt-space-4);
-  border-bottom: 1px solid var(--lt-border);
+  padding: var(--lt-space-2) var(--lt-space-2) 0 var(--lt-space-4);
 }
 
-.lt-card-head h2 {
+.lt-card-head .lt-close {
+  margin-left: auto;
+}
+
+.lt-card-head h3 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
+  color: var(--lt-muted);
 }
 
 /* Focus moves to the title when the card opens, for screen readers; it is no control to ring. */
@@ -465,10 +471,54 @@ body[data-md-color-scheme] {
   outline: none;
 }
 
+/* A button drawn as a symbol (threads.js ICONS), its name in its label and tooltip. */
+.lt-button.lt-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  padding: 0;
+}
+
+.lt-button.lt-icon[hidden] {
+  display: none;
+}
+
+.lt-icon svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The head's symbols, and Bold, Italics and List over the text box: quiet until pointed at. */
+.lt-card-head .lt-icon,
+.lt-format .lt-icon {
+  border-color: transparent;
+  background: transparent;
+  color: var(--lt-muted);
+}
+
+.lt-card-head .lt-icon:hover:not(:disabled),
+.lt-format .lt-icon:hover:not(:disabled) {
+  color: var(--lt-text);
+  background: var(--lt-surface);
+}
+
+/* Bold, Italics and List over the text box, for writing without a keyboard. */
+.lt-format {
+  display: flex;
+  gap: var(--lt-space-1);
+  margin-bottom: var(--lt-space-1);
+}
+
 .lt-card-body {
   flex: 1;
   overflow-y: auto;
-  padding: var(--lt-space-3) var(--lt-space-4);
+  padding: 0 var(--lt-space-4) var(--lt-space-4); /* the head's symbols are its top edge */
 }
 
 .lt-card blockquote {
@@ -501,6 +551,7 @@ body[data-md-color-scheme] {
 /* Labels (the form's, a message's author and time, a thread's number and standing) are the site's
    small mono capitals. */
 .lt-card label,
+.lt-card-head h3,
 .lt-card-body > h3,
 .lt-message-head,
 .lt-thread-link .lt-muted {

@@ -371,10 +371,11 @@ line, rule and fix. It checks:
 ## 7. The design kit and islands
 
 ### 7.1 What it is
-`lantern.css` and `lantern.js` (with `threads.js`, the threads, `home.js`, the home page's
-controls, and `share.js`, a note's Share link, which it imports), loaded on every page
-with `site.css` (the look of the pages around the notes, §7.5), plus vendored copies of Chart.js, KaTeX,
-Mermaid and rough.js (all MIT) and of three fonts (OFL). Plain static files: no JS build step. The
+`lantern.css` and `lantern.js`, with the scripts it imports: `threads.js`, the threads (and its own
+`writing.js`, the text box's writing helps), `home.js`, the home page's controls, and `share.js`, a
+note's Share link. They are loaded on every page with `site.css` (the look of the pages around the
+notes, §7.5), plus vendored copies of Chart.js, KaTeX, Mermaid and rough.js (all MIT) and of three
+fonts (OFL). Plain static files: no JS build step. The
 renderer copies them to `/lantern/kit/`, but for `offline.js`, the service worker that keeps the copy for
 reading offline (§3.4), which goes at the top of the site. Everything is served by the site itself, never from a CDN. Each
 library loads only on a page that uses it (the theme override looks for its markup in the page). Mermaid
@@ -571,14 +572,27 @@ underlined), and are reached by click, tap or keyboard. Like a comment in a shar
 in a card just under its passage (a new one under the selection), level with the passage's start and kept
 within the window, and the page scrolls to show both. The list (Threads (n)), and a thread whose passage is
 gone, open in the same card just above the toolbar. A press anywhere outside the card, its toolbar and the
-passages closes it, and so does Escape; drafts are kept. At phone width the card is a sheet over the bottom
-of the page. Below desktop width the toolbar sits at the bottom left, clear of the theme's page-contents
-button at the bottom right. The text box grows only downwards, to half the screen at most, so it stays
-inside the card. Under it, **Attach** sits beside Send (§8.5); a file pasted or dropped on the box is
-attached too. Each file is sent as soon as it is chosen, and its link goes into the text where the caret
-is; Send waits until every file is sent. A file refused (a kind not taken, over 5 MB) says why under the
-box, and the text can still be sent. Offline is known from the browser's `offline` event, or from a
-send that can't reach the site: `navigator.onLine` is false wherever the browser sees no network interface.
+passages closes it, and so does Escape; drafts are kept. The card is a sheet lifted off the page (its own
+lighter or darker paper and a deep shadow, in both schemes), with no title: its head holds symbols only,
+× Close and, in a thread, ← back to the list and the thread's number. At phone width the card is a sheet over
+the bottom of the page. Below desktop width the toolbar sits at the bottom left, clear of the theme's
+page-contents button at the bottom right. The text box grows only downwards, to half the screen at most, so
+it stays inside the card. Under it sit Send (↑), **Attach** (a paperclip, §8.5) and, in a thread, Done (✓):
+symbols, each named for screen readers and on hover; a file pasted or dropped on the box is attached too.
+Each file is sent as soon as it is chosen, and its link goes into the text where the caret is; Send waits
+until every file is sent. A file refused (a kind not taken, over 5 MB) says why under the box, and the text
+can still be sent. Offline is known from the browser's `offline` event, or from a send that can't reach
+the site: `navigator.onLine` is false wherever the browser sees no network interface.
+
+The box writes the Markdown a message is rendered from, with no library (`writing.js`; its placeholder
+shows the syntax): Enter in a list item starts the next (numbered ones count on), and in an empty one ends
+the list; Tab puts an item under the one above, Shift+Tab takes it out a level (a numbered one renumbered),
+and where neither can, Tab moves focus as usual; Ctrl or ⌘ with B or I wraps the selection in bold or
+italics, or takes them off; a link pasted over selected text makes it a link. Over the box, Bold, Italics
+and List symbols do the same by touch, where there are no keys: List makes the chosen lines items (blank
+lines stay blank), or plain lines again when all of them are. They leave the box its focus and selection.
+Each change is one step Undo takes back; a browser that can't edit the box as typing does gets the change
+without Undo. While a message is being sent the box, and these, change nothing.
 
 **Anchoring** (the W3C "text quote" idea): `quote`, `prefix` and `suffix` are taken from the **rendered** text,
 Unicode-normalised (NFC) with whitespace collapsed, and stop at the edges of their block (prefix and suffix
@@ -801,10 +815,12 @@ the same way.
   more, islands move into sandboxed iframes on a separate hostname (as SlashDocs does); they are already
   self-contained blocks, so that stays possible.
 - **API writes:** JSON (or, for `POST /api/files`, the file's bytes sent as its type), with both `X-Lantern: 1` and an `Origin` equal to the site (none → refused).
-- **Thread text on the page:** rendered by the service from a small Markdown subset (paragraphs, emphasis,
-  code, lists, same-site links, and images whose address is an attached image, `/api/files/<sha256>.<png|jpg|webp|gif>`) and cleaned with `nh3` using a pinned allowlist of tags, attributes and URL
-  schemes. The page inserts only that HTML; GitHub's own HTML is never used. Invisible and bidi control
-  characters are removed.
+- **Thread text on the page:** rendered by the service from a small Markdown subset (paragraphs,
+  emphasis, code, lists, links within the site or to an `http(s)://` address (so a link pasted from the
+  web works; any other scheme, and `//host`, loses its address), and images whose address is an attached
+  image, `/api/files/<sha256>.<png|jpg|webp|gif>`) and cleaned with `nh3` using a pinned allowlist of
+  tags, attributes and URL schemes. The page inserts only that HTML; GitHub's own HTML is never used.
+  Invisible and bidi control characters are removed.
 
 ### 10.4 Agents reading threads (prompt injection)
 `lantern feedback` prints each message inside a clearly marked block, headed "text written in the thread:
@@ -880,8 +896,8 @@ src/lantern/
                          daily backup),
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
   kit/                   lantern.css (tokens, fonts, components), site.css (the theme's look),
-                         lantern.js, threads.js (the thread card), home.js (the home page's lists),
-                         share.js (the Share link), mermaid-look.js, offline.js (the
+                         lantern.js, threads.js (the thread card), writing.js (its writing helps),
+                         home.js (the home page's lists), share.js (the Share link), mermaid-look.js, offline.js (the
                          service worker keeping the offline copy), vendor/ (+ LOCK: version,
                          source, npm integrity and each file's sha256; licences), manifest.json, favicon.svg (the tab icon)
   guide/                 guide.md, the format guide, and text(manifest, section), which fills in its lists
