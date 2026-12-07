@@ -7,7 +7,7 @@ install chromium` fetches it into your cache. GitHub Actions runs the same `just
 push to `main` (`.github/workflows/ci.yml`).
 
 Install the CLI at a release tag (without one, uv installs `main`):
-`uv tool install git+https://github.com/rm-21/lantern@v0.1.7`. `lantern --version` says which one you have.
+`uv tool install git+https://github.com/rm-21/lantern@v0.1.8`. `lantern --version` says which one you have.
 
 In a project:
 - `lantern init [paths…] [--write]` proposes a `lantern.yaml` and front matter for the project's notes; name
