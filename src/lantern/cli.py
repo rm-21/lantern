@@ -10,8 +10,10 @@ from enum import IntEnum
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, Protocol, TextIO
 
-from lantern import VERSION, auth, config, git_repo, guide, publish, scaffold, scratch, settings, space
+from lantern import VERSION, auth, config, git_repo, guide, improve, publish, scaffold, scratch, settings, space
 from lantern.check import Finding, check, error_count, load_manifest, overlay_tree
+from lantern.forge import github
+from lantern.forge.base import AuthFailedError, Closure, ForgeError, NotFoundError
 from lantern.service import app
 
 JSON_VERSION = 1
@@ -98,6 +100,17 @@ def _parser() -> argparse.ArgumentParser:
     publish_parser.add_argument("--takeover", action="store_true", help="take a folder another project owns")
     unpublish_parser = commands.add_parser("unpublish", help="remove a project's folder from the space")
     unpublish_parser.add_argument("--name", required=True, help="the folder to remove")
+    feedback_parser = commands.add_parser("feedback", help="list the open threads on the project's notes")
+    feedback_parser.add_argument("--all", action="store_true", help="list every project's open threads")
+    feedback_parser.add_argument("--json", action="store_true", help="print the threads as JSON")
+    reply_parser = commands.add_parser("reply", help="answer in a thread, reopening it if it was closed")
+    reply_parser.add_argument("number", type=_thread_number, help="the thread's number")
+    reply_parser.add_argument("text", nargs="?", help="the answer, in Markdown")
+    reply_parser.add_argument("--file", type=Path, help="read the answer from this file instead")
+    reply_parser.add_argument("--as", dest="speaker", help=f"who is answering (default ${improve.AGENT_ENV})")
+    resolve_parser = commands.add_parser("resolve", help="close a thread once its note is improved and published")
+    resolve_parser.add_argument("number", type=_thread_number, help="the thread's number")
+    resolve_parser.add_argument("--note", help="why it is resolved, when no publish improved the note")
     commands.add_parser("auth", help="store or replace this machine's token")
     setup_parser = commands.add_parser("setup", help="show or set where this machine finds the notes repo and site")
     setup_parser.add_argument("--repo", help="the notes repo's URL")
@@ -157,6 +170,12 @@ def main(
                 return _publish(cwd, args, env=env, terminal=terminal, out=out)
             case "unpublish":
                 return _unpublish(cwd, args.name, env=env, terminal=terminal, out=out)
+            case "feedback":
+                return _feedback(cwd, every=args.all, as_json=args.json, env=env, out=out)
+            case "reply":
+                return _reply(cwd, args, env=env, out=out)
+            case "resolve":
+                return _resolve(args.number, args.note, env=env, out=out)
             case "auth":
                 return _auth(terminal, out=out)
             case "setup":
@@ -166,6 +185,9 @@ def main(
                 return Exit.OK
     except auth.AuthError as problem:
         print(f"lantern: {problem}", file=err)
+        return Exit.AUTH
+    except AuthFailedError as problem:
+        print(f"lantern: {problem}: run `lantern auth` with a token that can (DESIGN.md §10.1)", file=err)
         return Exit.AUTH
     except _NeedsTerminalError:
         print(f"lantern: `lantern {' '.join(argv)}` needs a terminal: run it yourself", file=err)
@@ -179,6 +201,8 @@ def main(
         settings.SettingsError,
         app.ServiceError,
         guide.UnknownSectionError,
+        improve.ImproveError,
+        ForgeError,
         _CommandError,
     ) as problem:
         print(f"lantern: {problem}", file=err)
@@ -199,6 +223,14 @@ def _port(text: str) -> int:
     if not 0 <= port <= 65535:
         raise argparse.ArgumentTypeError(f"{text!r} isn't a port: give a number from 0 to 65535")
     return port
+
+
+def _thread_number(text: str) -> int:
+    """A thread's number, as ``#42`` or ``42``."""
+    number = text.removeprefix("#")
+    if not (number.isascii() and number.isdigit()) or int(number) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a thread's number: give it as 42 or #42")
+    return int(number)
 
 
 def _project(cwd: Path) -> tuple[config.ProjectConfig, dict[PurePosixPath, Path]]:
@@ -299,6 +331,84 @@ def _source_commit(project: config.ProjectConfig) -> str:
     return git_repo.source_commit(project.root_dir) or space.UNCOMMITTED_SOURCE
 
 
+def _forge(machine: settings.Settings, env: Mapping[str, str]) -> github.GitHub:
+    """The threads of the notes repo this machine publishes to."""
+    url = machine.need_repo()
+    repo = github.repo_of(url)
+    if repo is None:
+        raise _CommandError(
+            f"threads are kept on GitHub, and the notes repo {url} isn't there: run "
+            "`lantern setup --repo https://github.com/<owner>/lantern-notes.git`"
+        )
+    token = auth.read_token(env, auth.token_file())
+    if token is None:
+        raise auth.AuthError("there is no token: run `lantern auth`")
+    return github.GitHub(repo, token)
+
+
+def _feedback(cwd: Path, *, every: bool, as_json: bool, env: Mapping[str, str], out: TextIO) -> int:
+    machine = settings.load(settings.settings_file())
+    try:
+        project, files = _project(cwd)
+    except config.ConfigError:
+        if not every:
+            raise
+        project, files = None, {}  # every project's threads, from outside any project
+    forge = _forge(machine, env)
+    named = None if every or project is None else project.name
+    source = _source_of(files, cwd)
+    shown = {path: source(path) for path in files}
+    items = improve.waiting(forge, named, _clone(machine, env), files, shown)
+    if as_json:
+        json.dump(improve.json_report(items), out, indent=2, ensure_ascii=False)
+        out.write("\n")
+    else:
+        out.write(improve.text_report(items))
+    return Exit.OK
+
+
+def _reply(cwd: Path, args: argparse.Namespace, *, env: Mapping[str, str], out: TextIO) -> int:
+    if args.text is not None and args.file is not None:
+        raise _CommandError("give the answer as text or with --file, not both")
+    if args.text is None and args.file is None:
+        raise _CommandError('give the answer as text or with --file: lantern reply 42 "…" --as <name>')
+    try:
+        body = args.text if args.file is None else (cwd / args.file).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise _CommandError(f"{args.file} isn't UTF-8 text: give the answer as a Markdown file") from None
+    speaker = (args.speaker or env.get(improve.AGENT_ENV, "")).strip()
+    if not speaker:
+        raise _CommandError(f"say who is answering: --as <name>, or set ${improve.AGENT_ENV} to the agent's name")
+    forge = _forge(settings.load(settings.settings_file()), env)
+    try:
+        reopened = improve.reply(forge, args.number, body, speaker)
+    except NotFoundError:
+        raise _CommandError(f"there is no thread #{args.number}: `lantern feedback` lists them") from None
+    print(f"answered #{args.number} as {speaker}" + (", and opened it again" if reopened else ""), file=out)
+    return Exit.OK
+
+
+def _resolve(number: int, note: str | None, *, env: Mapping[str, str], out: TextIO) -> int:
+    machine = settings.load(settings.settings_file())
+    forge = _forge(machine, env)
+    try:
+        done = improve.resolve(forge, number, _clone(machine, env), note)
+    except NotFoundError:
+        raise _CommandError(f"there is no thread #{number}: `lantern feedback` lists them") from None
+    closure = done.thread.closure
+    if not done.closed_now:
+        print(f"#{number} is already closed ({_how(closure)}): nothing changed", file=out)
+    else:
+        source = f", from {done.source}" if done.source else ""
+        print(f"closed #{number}: {_how(closure)}{source}", file=out)
+    return Exit.OK
+
+
+def _how(closure: Closure | None) -> str:
+    """How a thread was closed, as the page says it (DESIGN.md §3.5)."""
+    return "done" if closure is None else closure.said
+
+
 def _setup(given: dict[str, str | None], *, out: TextIO) -> int:
     file = settings.settings_file()
     current = settings.load(file)
@@ -341,6 +451,8 @@ def _publish(
     )
     if _report(outcome, _source_of(files, cwd), dry_run=args.dry_run, out=out, verb="publish"):
         return Exit.CHECK_FAILED
+    if removed := [path for path in outcome.changes.removed if space.is_note(path)]:
+        _warn_of_threads(project, files, removed, machine, env, out)
     if outcome.commit is None:
         return Exit.OK
     print(f"pushed {outcome.commit}; pages are live within about 2 minutes", file=out)
@@ -351,6 +463,30 @@ def _publish(
     if notes and not site:
         print("(run `lantern setup --site <address>` to see these as full links)", file=out)
     return Exit.OK
+
+
+def _warn_of_threads(
+    project: config.ProjectConfig,
+    files: Mapping[PurePosixPath, Path],
+    removed: list[PurePosixPath],
+    machine: settings.Settings,
+    env: Mapping[str, str],
+    out: TextIO,
+) -> None:
+    """Say which open threads are on the notes a publish removes; they stay open (DESIGN.md §3.3)."""
+    try:
+        kept = improve.notes_by_key(files, project.name)
+        numbers = improve.open_on_removed(_forge(machine, env), project.name, kept, removed)
+    except (ForgeError, auth.AuthError, _CommandError) as problem:
+        print(f"couldn't check threads on the removed notes ({problem}): `lantern feedback` lists them", file=out)
+        return
+    if numbers:
+        listed = ", ".join(f"#{number}" for number in numbers)
+        print(
+            f"{_count(len(numbers), 'open thread')} on removed notes: {listed}; they stay open, and "
+            '`lantern resolve <n> --note "…"` closes one',
+            file=out,
+        )
 
 
 def _unpublish(cwd: Path, name: str, *, env: Mapping[str, str], terminal: Terminal | None, out: TextIO) -> int:

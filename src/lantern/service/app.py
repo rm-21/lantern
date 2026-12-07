@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from lantern import VERSION, auth, git_repo
 from lantern.check import load_manifest
+from lantern.forge import github
 from lantern.forge.base import Message, Thread
 from lantern.service import build_loop, threads
 from lantern.service.headers import SECURITY_HEADERS
@@ -40,6 +41,12 @@ HOST = "127.0.0.1"
 PORT = 8080
 DATA_DIR = Path("/data")
 REPO_URL_ENV = "LANTERN_REPO_URL"
+SITE_URL_ENV = "LANTERN_SITE_URL"
+"""The site's address: writes to threads are taken only from its pages."""
+NO_FORGE = "this service has no forge"
+"""Why threads are off, when nothing more precise is known."""
+BACKUP_DIR = "backup"
+"""The folder, in the data folder, of the daily export of every thread (DESIGN.md §8.4)."""
 API_PREFIX = "/api/"
 STATUS_PATH = f"{API_PREFIX}status"
 THREADS_PATH = f"{API_PREFIX}threads"
@@ -144,12 +151,18 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address: tuple[str, int], builder: build_loop.Builder, api: threads.Threads | None, origin: str | None
+        self,
+        address: tuple[str, int],
+        builder: build_loop.Builder,
+        api: threads.Threads | None,
+        origin: str | None,
+        threads_off: str,
     ) -> None:
         super().__init__(address, _Handler)
         self.builder = builder
         self.threads = api
         self.origin = origin
+        self.threads_off = threads_off
 
 
 class _ApiError(Exception):
@@ -243,11 +256,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _answer(self, call: Callable[[threads.Threads], dict[str, object]], *, send_body: bool) -> None:
         """Answer an API request with what ``call`` returns, or with the error that stopped it."""
-        api = self._server().threads
+        server = self._server()
+        api = server.threads
         retry_at = None
         try:
             if api is None:
-                raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "this service has no forge")
+                raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, server.threads_off)
             document = call(api)
         except _ApiError as problem:
             code, message = problem.code, str(problem)
@@ -403,6 +417,7 @@ def make_server(
     *,
     api: threads.Threads | None = None,
     origin: str | None = None,
+    threads_off: str = NO_FORGE,
 ) -> ThreadingHTTPServer:
     """Make the HTTP server; it starts serving when ``serve_forever`` is called.
 
@@ -412,11 +427,12 @@ def make_server(
         port: The port; 0 picks a free one.
         api: The threads the API serves; without them, it answers that threads are unavailable.
         origin: The site's origin (``https://host``), the only one writes are taken from.
+        threads_off: Without ``api``, why threads are off: the API's answer to every threads request.
 
     Returns:
         The server, already listening.
     """
-    return _Server((host, port), builder, api, origin)
+    return _Server((host, port), builder, api, origin, threads_off)
 
 
 def serve(*, data: Path, host: str, port: int, env: Mapping[str, str]) -> None:
@@ -426,7 +442,8 @@ def serve(*, data: Path, host: str, port: int, env: Mapping[str, str]) -> None:
         data: The data folder (DESIGN.md §15.1).
         host: The address to listen on.
         port: The port.
-        env: The environment: ``LANTERN_REPO_URL``, and ``LANTERN_TOKEN`` in place of the token file.
+        env: The environment: ``LANTERN_REPO_URL``; ``LANTERN_SITE_URL``, without which threads are off; and
+            ``LANTERN_TOKEN`` in place of the token file.
 
     Raises:
         ServiceError: When a setting is missing, the token file can't be read, Zensical isn't installed or
@@ -453,14 +470,19 @@ def serve(*, data: Path, host: str, port: int, env: Mapping[str, str]) -> None:
     data.mkdir(parents=True, exist_ok=True)
     clone = git_repo.Clone(data / build_loop.REPO_DIR, url, token, env)
     builder = build_loop.Builder(data, clone, load_manifest())
+    forge, origin, threads_off = _forge(url, env.get(SITE_URL_ENV, ""), token)
+    api = None if forge is None else threads.Threads(forge, builder.served, builder.now)
     try:
-        server = make_server(builder, host, port)
+        server = make_server(builder, host, port, api=api, origin=origin, threads_off=threads_off)
     except OSError as problem:
         raise ServiceError(
             f"can't listen on {host}:{port}: {problem.strerror}: stop what uses the port or pass another --port"
         ) from problem
     stop = threading.Event()
     threading.Thread(target=build_loop.run, args=(builder, stop), name="build", daemon=True).start()
+    if forge is not None:
+        upkeep = (forge, data / BACKUP_DIR, builder.now, stop)
+        threading.Thread(target=threads.maintain, args=upkeep, name="threads", daemon=True).start()
     try:
         signal.signal(signal.SIGTERM, _stop)
         _log.info("serving %s on http://%s:%d", data, host, server.server_address[1])
@@ -471,6 +493,39 @@ def serve(*, data: Path, host: str, port: int, env: Mapping[str, str]) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)  # a second SIGTERM while closing just ends the process
         stop.set()
         server.server_close()
+
+
+def _forge(repo_url: str, site_url: str, token: str | None) -> tuple[github.GitHub | None, str | None, str]:
+    """The forge threads are kept in, and the origin writes must come from; or None, None and why threads are off."""
+    repo = github.repo_of(repo_url)
+    if repo is None:
+        off = f"the notes repo ({REPO_URL_ENV}) isn't on GitHub, where threads are kept"
+    elif (origin := site_origin(site_url)) is None:
+        off = f"set {SITE_URL_ENV} to the site's address (https://lantern.<domain>)"
+    else:
+        return github.GitHub(repo, token), origin, NO_FORGE
+    _log.warning("threads are off: %s", off)
+    return None, None, off
+
+
+def site_origin(address: str) -> str | None:
+    """The origin of the site's address (``https://host[:port]``), as a browser sends it; None if it isn't one.
+
+    Args:
+        address: The site's address, e.g. ``https://lantern.example.com/``.
+    """
+    try:
+        parts = urlsplit(address.strip())
+        parts.port  # noqa: B018 - reading it checks it is a number
+    except ValueError:  # an unclosed "[", or a port that isn't a number
+        return None
+    plain = parts.username is None and not parts.query and not parts.fragment and parts.path in {"", "/"}
+    if parts.scheme not in {"http", "https"} or not parts.hostname or not plain or " " in parts.hostname:
+        return None
+    default = {"http": 80, "https": 443}[parts.scheme]
+    port = "" if parts.port in {None, default} else f":{parts.port}"  # a browser leaves the default port out
+    host = parts.hostname if ":" not in parts.hostname else f"[{parts.hostname}]"
+    return f"{parts.scheme}://{host}{port}"
 
 
 def _stop(signum: int, frame: FrameType | None) -> None:

@@ -29,16 +29,20 @@ short; sharpen a rule rather than adding a second one.
   matches subclasses (`isinstance`), and a test walks every member against the table.
 - Code reading data that passed a validator assumes only what the validator checks: read its rules
   before relying on uniqueness, reserved names or a normal form.
-- Reading a file or parsing text that a person or another machine wrote catches everything the read
-  and the parse can raise (OS errors, bad encoding, and a library's errors beyond its documented base
-  class) and every shape the data can take (a list where an object was expected), and says which file
-  to fix; never a traceback. Every handler around reads of the same data catches one named tuple of
+- Reading a file, a network answer or text that a person or another machine wrote catches everything
+  the read and the parse can raise (OS errors, bad encoding, a client library's own errors beyond its
+  documented base class, and errors raised while reading an error answer's body) and every shape the
+  data can take (a list where an object was expected), and says which file or service to fix; never a
+  traceback. A value that parses is not yet a valid one: check every property its consumers rely on (a
+  URL's scheme, host and port and the parts it must not have, a number's range and type, a name's length
+  and characters in every system it is copied into), with the parse call itself inside the same guard. Every handler around reads of the same data catches one named tuple of
   exceptions, so widening it for one widens it for all. A value from a request is checked for type, valid Unicode and size before
   any conversion that can fail on it. When a function's errors change, recheck every caller,
   including those that pass it text they built themselves.
 - A doc that lists a command's cases (what it does, skips, refuses or falls back to), or a folder's files,
   in DESIGN.md, README.md and the `Raises` section of every caller's docstring, is updated from the code's branches (or the folder) whenever a branch
-  or file is added: grep for the list, don't rely on memory.
+  or file is added: grep for the list, don't rely on memory. The same goes for every example of the
+  command (it shows each option that became required) and for DESIGN.md's status line and build steps.
 - A background loop (a poller, a worker thread) survives anything one pass can raise: guard the whole
   pass, every stage alike, logging a traceback for the unexpected, and keep every value it carries
   from pass to pass bounded (cap a retry counter, not only the wait computed from it).

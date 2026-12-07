@@ -5,6 +5,7 @@ messages. The forge returns message text raw, with its own hidden blocks removed
 safe HTML is the caller's job.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
@@ -15,6 +16,15 @@ META_VERSION = 1
 """The version of :class:`ThreadMeta` a forge writes; fields are only ever added."""
 READER = "you"
 """The author of messages written on the page, and of any message without an author."""
+AUTHOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
+"""A name a message can be written as (``--as``, ``LANTERN_AGENT``); match it with ``fullmatch``."""
+
+
+def author_problem(name: str) -> str | None:
+    """Say what keeps ``name`` from being a message's author (:data:`AUTHOR`), if anything."""
+    if AUTHOR.fullmatch(name) is None:
+        return "a name is 1 to 40 letters, digits, '.', '_' and '-', starting with a letter or digit"
+    return None
 
 
 @dataclass(frozen=True)
@@ -60,6 +70,15 @@ class Closure:
     how: Literal["done", "resolved"]
     commit: str | None = None
     note: str | None = None
+
+    @property
+    def said(self) -> str:
+        """How it was closed, as page and CLI say it: ``done``, ``updated in <short commit>``, ``resolved: …``."""
+        if self.how == "done":
+            return "done"
+        if self.commit is not None:
+            return f"updated in {self.commit[:7]}"
+        return f"resolved: {self.note}" if self.note else "resolved"
 
 
 @dataclass(frozen=True)
@@ -139,8 +158,12 @@ class NotFoundError(ForgeError):
 class Forge(Protocol):
     """A place that stores threads. Every call may raise :class:`ForgeError` or one of its kinds."""
 
-    def threads(self, project: str) -> list[Thread]:
-        """Every thread, open and closed, on the project's notes."""
+    def setup(self) -> None:
+        """Make what the forge needs before the first thread, if it is missing (GitHub: the ``lantern`` label)."""
+        ...
+
+    def threads(self, project: str | None) -> list[Thread]:
+        """Every thread, open and closed, on the project's notes, or on every project's for None."""
         ...
 
     def thread(self, number: int) -> Thread:
