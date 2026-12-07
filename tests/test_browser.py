@@ -196,7 +196,29 @@ def draw_charts(page: Page) -> None:
     """Scroll each chart into view, where it is drawn, and wait until every one is."""
     for figure in page.locator("figure.lt-chart").all():
         figure.scroll_into_view_if_needed()
-    until(lambda: page.evaluate("[...document.querySelectorAll('.lt-chart-box canvas')].every(c => Chart.getChart(c))"))
+    # Counted against the figures: before the kit makes the canvases there are none, and every() of none holds.
+    until(
+        lambda: page.evaluate(
+            """(() => {
+              const canvases = [...document.querySelectorAll('.lt-chart-box canvas')];
+              return canvases.length === document.querySelectorAll('figure.lt-chart').length
+                && canvases.every(c => window.Chart && Chart.getChart(c));
+            })()"""
+        )
+    )
+
+
+def settled(page: Page) -> None:
+    """Wait until every animation with an end has ended, so what is measured is where things come to rest.
+
+    The flame's flicker runs for ever, so only animations with a set number of runs are waited for.
+    """
+    until(
+        lambda: page.evaluate(
+            "document.getAnimations().every(a => a.playState !== 'running'"
+            " || a.effect?.getComputedTiming().iterations === Infinity)"
+        )
+    )
 
 
 def until(condition: Callable[[], object], seconds: float = 5) -> None:
@@ -670,6 +692,7 @@ def test_the_card_stands_off_the_page_in_both_schemes_and_its_symbol_buttons_lin
     expect(back).to_be_hidden()  # the list is where it goes back to
     expect(card.get_by_role("heading", name="Threads")).to_have_css("width", "1px")  # the title, for screen readers
     expect(card.locator(".lt-card-head h3")).to_be_hidden()  # no number over the list: Close sits beside it
+    settled(page)
     close = card.get_by_role("button", name="Close").bounding_box()
     first = card.locator(".lt-thread-link").first.bounding_box()
     assert close is not None
@@ -1640,6 +1663,7 @@ def test_over_the_list_close_sits_level_with_its_first_line_and_clear_of_it(
     card = page.get_by_role("complementary", name="Threads")
     line = card.get_by_text(text)
     line.wait_for()
+    settled(page)
     close = card.get_by_role("button", name="Close").bounding_box()
     first = line.bounding_box()
     assert close is not None
@@ -2029,7 +2053,8 @@ def share_link(site: Site, browser: Browser, *, takes_files: bool, fails: str = 
 
 
 def test_share_gives_the_note_as_a_markdown_file(site: Site, browser: Browser) -> None:
-    page, watched = open_page(browser, f"{site.base}{NOTE_URL}", accept_downloads=True, reduced_motion="reduce")
+    # with motion: the blocks' rise puts the title on a layer of its own, which would take Share's clicks
+    page, watched = open_page(browser, f"{site.base}{NOTE_URL}", accept_downloads=True)
     with page.expect_download() as download:
         page.get_by_role("link", name="Share").click()
     assert download.value.suggested_filename == "limits.md"
@@ -2400,16 +2425,25 @@ def test_a_site_that_stops_answering_is_read_from_the_copy_after_a_short_wait(da
         assert 3.5 < time.monotonic() - started < 10  # one wait for the page; its files come straight from the copy
 
 
-def test_a_page_from_the_copy_loads_from_the_site_once_it_answers_again(data: Path, browser: Browser) -> None:
+@contextmanager
+def read_from_the_copy(data: Path, browser: Browser) -> Generator[tuple[Page, str, _HangingSite]]:
+    """The gallery read from the saved copy, its site not answering; yields the page, the site and its server.
+
+    The site is out of reach by not answering, not by set_offline: the browser's own online event, when
+    set_offline(False) fires it, would ask the site in the middle of a test's steps.
+    """
     with plain_site((data / build_loop.CURRENT / build_loop.RENDER_DIR / SITE_DIR).resolve()) as (base, server):
         page, _ = open_page(browser, f"{base}/", service_workers="allow")
         saved_copy(page)
-        banner = page.locator(".lt-offline")
-        # The site out of reach by not answering, not by set_offline: the browser's own online event, when
-        # set_offline(False) fires it, would ask the site in the middle of the steps below.
         server.hang.set()
         page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
-        banner.wait_for()
+        page.locator(".lt-offline").wait_for()
+        yield page, base, server
+
+
+def test_a_page_from_the_copy_loads_from_the_site_once_it_answers_again(data: Path, browser: Browser) -> None:
+    with read_from_the_copy(data, browser) as (page, _, server):
+        banner = page.locator(".lt-offline")
         server.missing.add("/offline.json")  # reached, but answering an error: a proxy whose site is down
         server.hang.clear()
         page.evaluate("window.ltSamePage = true")
@@ -2429,10 +2463,13 @@ def test_a_page_from_the_copy_loads_from_the_site_once_it_answers_again(data: Pa
         page.evaluate("window.dispatchEvent(new Event('online'))")  # the connection is back, as the browser says
         expect(banner).to_have_count(0)
         page.get_by_role("heading", level=1).wait_for()
-        # A phone resuming the app from the home screen: no online event, only the page back in view.
-        server.hang.set()
-        page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
-        banner.wait_for()
+
+
+def test_a_page_from_the_copy_back_in_view_gives_up_on_a_silent_site_and_asks_again(
+    data: Path, browser: Browser
+) -> None:
+    # A phone resuming the app from the home screen: no online event, only the page back in view.
+    with read_from_the_copy(data, browser) as (page, _, server):
         page.evaluate(
             """() => {
               window.ltSamePage = true;
@@ -2448,12 +2485,14 @@ def test_a_page_from_the_copy_loads_from_the_site_once_it_answers_again(data: Pa
         assert page.evaluate("window.ltSamePage") is True
         server.hang.clear()
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # asked again: the site answers
-        expect(banner).to_have_count(0)
-        server.hang.set()
-        page.goto(f"{base}{GALLERY_URL}", wait_until="load", timeout=20_000)
+        expect(page.locator(".lt-offline")).to_have_count(0)
+
+
+def test_try_again_on_a_page_from_the_copy_loads_it_from_the_site(data: Path, browser: Browser) -> None:
+    with read_from_the_copy(data, browser) as (page, base, server):
         server.hang.clear()
         page.get_by_role("link", name="Try again").click()
-        expect(banner).to_have_count(0)
+        expect(page.locator(".lt-offline")).to_have_count(0)
         assert page.url == f"{base}{GALLERY_URL}"
 
 

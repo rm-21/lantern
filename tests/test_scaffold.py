@@ -158,14 +158,14 @@ def test_init_leaves_git_ignored_files_out_and_refuses_uncommitted_notes(tmp_pat
     assert not (root / "lantern.yaml").exists()
 
 
-@pytest.mark.parametrize("skipped", [f"{stem.upper()}.md" for stem in scaffold.SKIPPED_STEMS])
+@pytest.mark.parametrize("skipped", [f"{stem.upper()}.md" for stem in sorted(scaffold.SKIPPED_STEMS)])
 def test_init_leaves_out_files_that_arent_notes(tmp_path: Path, skipped: str) -> None:
     root = write(tmp_path / "p", {skipped: "x\n", "readme-notes.md": "x\n", "planning.md": "x\n"})
     found = [str(planned.path) for planned in scaffold.plan_init(root, island_class=ISLAND_CLASS).notes]
     assert found == ["planning.md", "readme-notes.md"]
 
 
-@pytest.mark.parametrize("folder", [name.capitalize() for name in scaffold.SKIPPED_FOLDERS])
+@pytest.mark.parametrize("folder", [name.capitalize() for name in sorted(scaffold.SKIPPED_FOLDERS)])
 def test_init_leaves_out_plan_folders(tmp_path: Path, folder: str) -> None:
     root = write(tmp_path / "p", {f"{folder}/next.md": "x\n", "planning/a.md": "x\n"})
     assert [planned.path for planned in scaffold.plan_init(root, island_class=ISLAND_CLASS).notes] == [
