@@ -1050,9 +1050,9 @@ body[data-md-color-scheme] .md-typeset h3.lt-group {
   }
 
   /* The theme's page-contents button takes the bottom right here, so the threads toolbar keeps to
-     the left, open panel or not (on a phone, at the top while the sheet is up). */
+     the left, open card or not (on a phone, at the top while the sheet is up). */
   .lt-toolbar,
-  body:has(.lt-panel:not([hidden])) .lt-toolbar {
+  body:has(.lt-card:not([hidden])) .lt-toolbar {
     right: auto;
     left: var(--lt-space-4);
   }
@@ -1060,7 +1060,7 @@ body[data-md-color-scheme] .md-typeset h3.lt-group {
 
 @media (max-width: 40em) {
   .lt-toolbar,
-  body:has(.lt-panel:not([hidden])) .lt-toolbar {
+  body:has(.lt-card:not([hidden])) .lt-toolbar {
     left: var(--lt-space-2); /* the phone's margin, as lantern.css gives the toolbar's right */
   }
 }

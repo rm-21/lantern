@@ -19,7 +19,7 @@ In a project:
 - `lantern publish [-m M] [--dry-run] [--takeover]` publishes them to the notes repo; `lantern unpublish --name N`
   takes a project out.
 - `lantern feedback [--all] [--json]` lists the open threads readers started on the project's notes (`--all`:
-  every project's), each at its source line; `lantern reply <n> "<text>" --as NAME` answers one (or
+  every project's), each at its source line, with the files messages attach downloaded to `~/.cache/lantern/files/`; `lantern reply <n> "<text>" --as NAME` answers one (or
   `--file F`; `LANTERN_AGENT` can give the name instead), and `lantern resolve <n> [--note "…"]` closes it once the improved note is published.
 
 Once per machine: `lantern setup --repo <notes repo URL> [--site <site URL>]`, then `lantern auth`.
@@ -31,7 +31,7 @@ access to repository not granted"). Permissions (DESIGN.md §10.1):
 | Token | Contents | Issues |
 |---|---|---|
 | Each machine (`lantern auth`) | Read and write | Read and write |
-| The service (`/run/lantern/token`) | Read | Read and write |
+| The service (`/run/lantern/token`) | Read and write (files attached to threads) | Read and write |
 
 The notes repo needs a first commit on `main` holding `.lantern/meta.yaml` with `format: 1`
 (DESIGN.md §15.3); publishing to an empty repo stops and says so.

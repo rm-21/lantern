@@ -121,3 +121,19 @@ def test_every_setting_cloning_may_write_passes_the_setup_check(tmp_path: Path, 
     listed = git(clone.path, "config", "--file", ".git/config", "--name-only", "--list").split()
     assert {key.lower() for key in git_repo._CLONE_CONFIG} <= set(listed)
     assert clone.setup_problem() is None
+
+
+def test_a_clone_holds_the_main_branch_and_never_fetches_another(tmp_path: Path, remote: Path) -> None:
+    git(remote, "branch", "attachments", git_repo.BRANCH)  # as files attached to threads are kept
+    clone = clone_at(tmp_path / "clone", str(remote))
+    clone.clone()
+    old = clone_at(tmp_path / "old", str(remote))  # a clone made before only main was fetched
+    git(tmp_path, "clone", "--quiet", "--branch", git_repo.BRANCH, str(remote), str(old.path))
+    git(old.path, "update-ref", "-d", "refs/remotes/origin/attachments")
+    git(remote, "branch", "-f", "later", git_repo.BRANCH)
+    for each in (clone, old):
+        each.fetch()
+        branches = git(each.path, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+        assert [name for name in branches if not name.endswith("/HEAD")] == [f"refs/remotes/origin/{git_repo.BRANCH}"]
+    assert clone.setup_problem() is None
+    assert old.setup_problem() == f"{old.path / '.git' / 'config'} sets remote.origin.fetch, which cloning doesn't"

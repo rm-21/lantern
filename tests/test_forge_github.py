@@ -13,6 +13,7 @@ from email.message import Message as Headers
 
 import pytest
 from github_fake import CREATED, REPO, TOKEN, FakeGitHub, Refusal, running
+from helpers import PNG, PNG_NAME
 
 from lantern.forge import github
 from lantern.forge.base import (
@@ -470,3 +471,79 @@ def test_an_error_answer_cut_off_is_a_forge_error(forge: github.GitHub, monkeypa
     monkeypatch.setattr(urllib.request, "urlopen", refused)
     with pytest.raises(ForgeError, match="GitHub can't be reached"):
         forge.health()
+
+
+# ── files attached to threads ────────────────────────────────────────────────
+
+
+def test_the_first_file_makes_its_branch_holding_only_a_readme(fake: FakeGitHub, forge: github.GitHub) -> None:
+    forge.add_file(PNG_NAME, PNG)
+    forge.add_file(PNG_NAME.replace("png", "txt"), b"log")  # the branch is looked up once
+    assert fake.branches == {
+        github.FILES_BRANCH: {
+            "README.md": github.FILES_README.encode(),
+            PNG_NAME: PNG,
+            PNG_NAME.replace("png", "txt"): b"log",
+        }
+    }
+    asked = [f"{request.method} {request.path}" for request in fake.requests]
+    assert asked.count(f"GET /repos/{REPO}/git/ref/heads/{github.FILES_BRANCH}") == 1
+    puts = [request for request in fake.requests if request.method == "PUT"]
+    assert [request.body["branch"] for request in puts] == [github.FILES_BRANCH] * 2  # ty: ignore[not-subscriptable] - JSON sent
+
+
+def test_a_branch_made_meanwhile_is_used(fake: FakeGitHub, forge: github.GitHub) -> None:
+    fake.refuse(rf"GET /repos/{REPO}/git/ref/heads/.*", Refusal(404, message="Not Found"))
+    fake.branches[github.FILES_BRANCH] = {}
+    forge.add_file(PNG_NAME, PNG)
+    assert fake.branches[github.FILES_BRANCH] == {PNG_NAME: PNG}
+
+
+def test_a_branch_github_wont_make_is_an_error(fake: FakeGitHub, forge: github.GitHub) -> None:
+    fake.refuse(rf"POST /repos/{REPO}/git/refs", Refusal(422, message="Reference update failed"))
+    with pytest.raises(ForgeError, match=f"GitHub refused to make the branch {github.FILES_BRANCH}"):
+        forge.add_file(PNG_NAME, PNG)
+    assert github.FILES_BRANCH not in fake.branches
+
+
+def test_a_file_kept_already_is_left_as_it_is(fake: FakeGitHub, forge: github.GitHub) -> None:
+    forge.add_file(PNG_NAME, PNG)
+    forge.add_file(PNG_NAME, PNG)
+    assert fake.branches[github.FILES_BRANCH][PNG_NAME] == PNG
+    sent = [r.method for r in fake.requests if r.path.endswith(f"/contents/{PNG_NAME}")]
+    assert sent == ["PUT", "PUT", "GET"]  # sent without its sha, the second is refused (422), and it is there
+
+
+def test_a_file_github_wont_keep_is_an_error(fake: FakeGitHub, forge: github.GitHub) -> None:
+    fake.refuse(rf"PUT /repos/{REPO}/contents/.*", Refusal(409, message="is at a different commit"))
+    with pytest.raises(
+        ForgeError, match=f"GitHub didn't keep the file {PNG_NAME}: is at a different commit: try again"
+    ):
+        forge.add_file(PNG_NAME, PNG)
+
+
+def test_a_file_is_read_whole_as_raw_bytes(fake: FakeGitHub, forge: github.GitHub) -> None:
+    forge.add_file(PNG_NAME, PNG)
+    assert forge.file(PNG_NAME) == PNG
+    assert fake.media[-1] == github.RAW_MEDIA
+    assert fake.requests[-1].query == {"ref": [github.FILES_BRANCH]}
+
+
+def test_a_missing_file_is_not_found(fake: FakeGitHub, forge: github.GitHub) -> None:
+    with pytest.raises(NotFoundError, match=f"no file {PNG_NAME} attached to a thread in {REPO}"):
+        forge.file(PNG_NAME)
+
+
+def test_a_token_that_cant_write_files_is_told_the_permission(fake: FakeGitHub, forge: github.GitHub) -> None:
+    fake.refuse(r"POST .*/git/trees", Refusal(403, message="Resource not accessible by personal access token"))
+    with pytest.raises(AuthFailedError, match=r"can't use the attached files of .*: give it Contents read and write"):
+        forge.add_file(PNG_NAME, PNG)
+
+
+@pytest.mark.parametrize("name", ["../README.md", f"{'a' * 64}.svg", "x?ref=main"])
+def test_only_a_files_name_reaches_githubs_paths(fake: FakeGitHub, forge: github.GitHub, name: str) -> None:
+    with pytest.raises(ValueError, match="isn't an attached file's name"):
+        forge.file(name)
+    with pytest.raises(ValueError, match="isn't an attached file's name"):
+        forge.add_file(name, PNG)
+    assert fake.requests == []

@@ -4,13 +4,16 @@ A thread is an issue labelled ``lantern`` and ``project:<name>``: its body is th
 hidden block holding the :class:`~lantern.forge.base.ThreadMeta`; an issue without a valid block
 isn't a Lantern thread. Each message is a comment starting with a hidden ``author=`` mark (a comment
 without one was written on GitHub, by the reader). Closing adds a comment marked with how it was
-closed; a thread closed on GitHub without one is done. It speaks to the REST API with the standard
-library only, so the CLI needs nothing more.
+closed; a thread closed on GitHub without one is done. Files attached to threads are kept on their
+own branch, ``attachments``, one commit each, so the notes' branch never carries them. It speaks to
+the REST API with the standard library only, so the CLI needs nothing more.
 """
 
+import base64
 import http.client
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -20,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from email.message import Message as Headers
 from typing import cast
 
-from lantern import VERSION
+from lantern import VERSION, attachments
 from lantern.forge.base import (
     READER,
     AuthFailedError,
@@ -52,6 +55,20 @@ EXPIRY_HEADER = "github-authentication-token-expiration"
 """The header saying when the token stops working; without it, it doesn't expire."""
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
 """A commit id, as a closure names it."""
+FILES_BRANCH = "attachments"
+"""The branch files attached to threads are kept on; it shares no history with the notes."""
+FILES_README = (
+    "# Files attached to Lantern threads\n\n"
+    "Each file is named by the SHA-256 of its contents. Messages in the threads link to them; Lantern adds them.\n"
+)
+"""The first commit's one file, which explains the branch."""
+JSON_MEDIA = "application/vnd.github+json"
+"""The answer GitHub's API gives by default: JSON."""
+RAW_MEDIA = "application/vnd.github.raw+json"
+"""The answer a file's contents come as, whole, up to GitHub's 100 MB."""
+_ISSUES = ("issues", "Issues read and write")
+_FILES = ("attached files", "Contents read and write")
+"""What a refused call couldn't use, and the permission the token then needs."""
 
 _REPO_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?")
 _META = re.compile(r"\s*<!-- lantern v=([0-9]+) (\{[^>]*\}) -->\s*\Z")
@@ -84,6 +101,7 @@ class _Answer:
     status: int
     headers: Headers
     data: object
+    raw: bytes
 
 
 class GitHub:
@@ -110,6 +128,8 @@ class GitHub:
         self._api = api.rstrip("/")
         self._now = clock
         self._labels: set[str] = set()  # the labels known to exist
+        self._files_branch = False  # known to exist
+        self._files_lock = threading.Lock()  # GitHub fails commits to one branch made at once
 
     def setup(self) -> None:
         """Make the ``lantern`` label, if the repo doesn't have it."""
@@ -160,6 +180,24 @@ class GitHub:
     def reopen(self, number: int) -> None:
         """Open a closed thread again."""
         self._set_state(number, {"state": "open"})
+
+    def add_file(self, name: str, data: bytes) -> None:
+        """Commit a file to the ``attachments`` branch, made first if missing; a file kept already is left as it is."""
+        path = _file_path(name, ref=False)
+        with self._files_lock:
+            self._ensure_files_branch()
+            content = base64.b64encode(data).decode()
+            added = {"message": f"Attach {name}", "content": content, "branch": FILES_BRANCH}
+            answer = self._send("PUT", path, added, accept={409, 422}, need=_FILES)
+            if answer.status in {409, 422} and not self._has_file(name):  # 422: it is there already
+                raise ForgeError(f"GitHub didn't keep the file {name}{_said(answer.data)}: try again")
+
+    def file(self, name: str) -> bytes:
+        """A file on the ``attachments`` branch; raises :class:`NotFoundError` when there is none."""
+        answer = self._send("GET", _file_path(name), accept={404}, media=RAW_MEDIA, need=_FILES)
+        if answer.status == 404:
+            raise NotFoundError(f"no file {name} attached to a thread in {self.repo}")
+        return answer.raw
 
     def health(self) -> Health:
         """Check that the repo can be read, and report when the token expires."""
@@ -223,6 +261,26 @@ class GitHub:
                 raise ForgeError(f"GitHub refused to make the label {name!r}{_said(made.data)}")
         self._labels.add(name)
 
+    def _has_file(self, name: str) -> bool:
+        return self._send("GET", _file_path(name), accept={404}, need=_FILES).status != 404
+
+    def _ensure_files_branch(self) -> None:
+        """Make the ``attachments`` branch, holding only its README, unless it is there."""
+        if self._files_branch:
+            return
+        if self._send("GET", f"/git/ref/heads/{FILES_BRANCH}", accept={404}, need=_FILES).status == 404:
+            readme = {"path": "README.md", "mode": "100644", "type": "blob", "content": FILES_README}
+            tree = _object(self._send("POST", "/git/trees", {"tree": [readme]}, need=_FILES).data)
+            first = {"message": "Files attached to Lantern threads", "tree": tree.get("sha"), "parents": []}
+            commit = _object(self._send("POST", "/git/commits", first, need=_FILES).data)
+            branch = {"ref": f"refs/heads/{FILES_BRANCH}", "sha": commit.get("sha")}
+            made = self._send("POST", "/git/refs", branch, accept={422}, need=_FILES)
+            if made.status == 422 and "already exists" not in _said(
+                made.data
+            ):  # else made meanwhile (its 422 has only a message)
+                raise ForgeError(f"GitHub refused to make the branch {FILES_BRANCH}{_said(made.data)}")
+        self._files_branch = True
+
     def _pages(self, path: str) -> list[_Json]:
         """Every item of a list, following GitHub's pages."""
         items: list[_Json] = []
@@ -245,8 +303,13 @@ class GitHub:
         body: Mapping[str, object] | None = None,
         *,
         accept: AbstractSet[int] = frozenset(),
+        media: str = JSON_MEDIA,
+        need: tuple[str, str] = _ISSUES,
     ) -> _Answer:
         """Ask the API; ``path`` is under the repo, or a full URL GitHub gave for the next page.
+
+        ``media`` is the answer asked for; ``need`` names what the call uses, and the permission it takes,
+        for the error when GitHub refuses the token.
 
         Raises:
             RateLimitedError: GitHub's rate limit is reached.
@@ -255,7 +318,7 @@ class GitHub:
         """
         url = path if path.startswith(self._api + "/") else f"{self._api}/repos/{self.repo}{path}"
         headers = {
-            "Accept": "application/vnd.github+json",
+            "Accept": media,
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": f"lantern/{VERSION}",
         }
@@ -281,10 +344,10 @@ class GitHub:
         except ValueError:
             parsed = None
         if status < 300 or status in accept:
-            return _Answer(status, answer_headers, parsed)
-        raise self._refusal(status, answer_headers, parsed)
+            return _Answer(status, answer_headers, parsed, text)
+        raise self._refusal(status, answer_headers, parsed, need)
 
-    def _refusal(self, status: int, headers: Headers, data: object) -> ForgeError:
+    def _refusal(self, status: int, headers: Headers, data: object, need: tuple[str, str]) -> ForgeError:
         said = _said(data)
         if status in {403, 429}:
             if headers.get("x-ratelimit-remaining") == "0" and (reset := headers.get("x-ratelimit-reset")):
@@ -295,13 +358,21 @@ class GitHub:
         if status == 401:
             return AuthFailedError(f"GitHub refused the token (expired or revoked){said}")
         if status in {403, 404}:
+            what, permission = need
             return AuthFailedError(
-                f"the token can't use the issues of {self.repo}{said}: give it Issues read and write on that repo"
+                f"the token can't use the {what} of {self.repo}{said}: give it {permission} on that repo"
             )
         return ForgeError(f"GitHub answered {status}{said}: try again later")
 
 
 # ── what an issue and its comments hold ──────────────────────────────────────
+
+
+def _file_path(name: str, *, ref: bool = True) -> str:
+    """The API's path of a file on the ``attachments`` branch; with ``ref``, asking for it on that branch."""
+    if attachments.kind_named(name) is None:
+        raise ValueError(f"{name!r} isn't an attached file's name")
+    return f"/contents/{name}" + (f"?ref={FILES_BRANCH}" if ref else "")
 
 
 def _title(meta: ThreadMeta) -> str:

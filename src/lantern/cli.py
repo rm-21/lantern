@@ -359,11 +359,12 @@ def _feedback(cwd: Path, *, every: bool, as_json: bool, env: Mapping[str, str], 
     source = _source_of(files, cwd)
     shown = {path: source(path) for path in files}
     items = improve.waiting(forge, named, _clone(machine, env), files, shown)
+    downloaded = improve.download_files(forge, items, settings.cache_dir() / improve.FILES_DIR)
     if as_json:
-        json.dump(improve.json_report(items), out, indent=2, ensure_ascii=False)
+        json.dump(improve.json_report(items, downloaded), out, indent=2, ensure_ascii=False)
         out.write("\n")
     else:
-        out.write(improve.text_report(items))
+        out.write(improve.text_report(items, downloaded))
     return Exit.OK
 
 

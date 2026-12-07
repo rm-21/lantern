@@ -1,7 +1,7 @@
 /* lantern.css: the kit's tokens, fonts and components (DESIGN.md §7). Plain CSS, no build step.
 
    Colours are tokens, set for the theme's light scheme and its dark one (slate): warm paper and ink
-   by day, lamplight by night. Islands, charts, diagrams, maths and the thread panel use only these,
+   by day, lamplight by night. Islands, charts, diagrams, maths and the thread card use only these,
    and so does site.css, which restyles the theme around them. Every pair of text and background
    colours here meets WCAG AA. The series colours stay #rrggbb: charts add an alpha to them for
    filled areas. The fonts are vendored (kit/vendor, in LOCK): Schibsted Grotesk for text, Geist Mono
@@ -28,12 +28,12 @@
   --lt-radius: 4px;
   --lt-radius-frame: 6px;
   --lt-font-small: 0.8rem;
-  --lt-panel-width: min(26rem, 100vw);
+  --lt-card-width: min(26rem, calc(100vw - 2rem)); /* the thread card, under its passage */
   --lt-quick: 0.15s; /* hover: colour, lift */
   --lt-pace: 0.25s; /* everything that opens, turns, slides or rises */
   --lt-slow: 0.7s; /* the logo's flame going out or lighting */
   --lt-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --lt-shadow-soft: rgb(0 0 0 / 20%); /* under the panel */
+  --lt-shadow-soft: rgb(0 0 0 / 20%); /* under the thread card */
   --lt-shadow: rgb(0 0 0 / 25%); /* under a floating button */
   --lt-shadow-lifted: rgb(0 0 0 / 30%); /* under a hovered one */
 }
@@ -234,7 +234,7 @@
 }
 
 .lt-island :focus-visible,
-.lt-panel :focus-visible,
+.lt-card :focus-visible,
 .lt-toolbar :focus-visible,
 .lt-mark:focus-visible {
   outline: var(--lt-focus);
@@ -330,7 +330,7 @@ body[data-md-color-scheme] {
   }
 }
 
-/* ── the thread panel (DESIGN.md §8.2) ────────────────────────────────────── */
+/* ── threads: the card beside a passage (DESIGN.md §8.2) ──────────────────── */
 
 .lt-mark {
   background: var(--lt-mark);
@@ -356,12 +356,6 @@ body[data-md-color-scheme] {
   z-index: 5;
   display: flex;
   gap: var(--lt-space-2);
-  transition: right var(--lt-pace) var(--lt-ease); /* in step with the panel */
-}
-
-/* With the panel open, the toolbar moves clear of it, so Discuss stays in reach. */
-body:has(.lt-panel:not([hidden])) .lt-toolbar {
-  right: calc(var(--lt-panel-width) + var(--lt-space-4));
 }
 
 .lt-button {
@@ -396,47 +390,62 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   transition: transform var(--lt-quick) ease, box-shadow var(--lt-quick) ease;
 }
 
+.lt-toolbar .lt-button.lt-primary {
+  background: var(--lt-accent);
+}
+
 .lt-toolbar .lt-button:hover {
   transform: translateY(-1px);
   box-shadow: 0 4px 16px var(--lt-shadow-lifted);
 }
 
-.lt-panel {
+/* A card: just under its passage (threads.js places it there, .lt-anchored), or, for the list and a
+   passage not on the page, just over the toolbar. */
+.lt-card {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  right: var(--lt-space-4);
+  bottom: calc(var(--lt-space-4) + 2.25rem + var(--lt-space-2));
   z-index: 6;
-  width: var(--lt-panel-width);
+  width: var(--lt-card-width);
+  max-height: min(75vh, 40rem);
   display: flex;
   flex-direction: column;
   background: var(--lt-background);
   color: var(--lt-text);
-  border-left: 1px solid var(--lt-border);
-  box-shadow: -2px 0 12px var(--lt-shadow-soft);
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius-frame);
+  box-shadow: 0 4px 18px var(--lt-shadow-soft);
   font-size: 0.75rem;
-  --lt-panel-away: translateX(16px); /* where it slides in from and out to */
+  --lt-card-away: translateY(6px); /* where it rises from and sinks to */
   transition:
     transform var(--lt-pace) var(--lt-ease),
     opacity var(--lt-pace) var(--lt-ease),
     display var(--lt-pace) allow-discrete;
 }
 
-/* It slides out as it slid in; display waits for the slide to end. */
-.lt-panel[hidden] {
+.lt-card.lt-anchored {
+  position: absolute;
+  top: var(--lt-card-top);
+  left: var(--lt-card-left);
+  right: auto;
+  bottom: auto;
+}
+
+/* It fades out as it faded in; display waits for the fade to end. */
+.lt-card[hidden] {
   display: none;
-  transform: var(--lt-panel-away);
+  transform: var(--lt-card-away);
   opacity: 0;
 }
 
 @starting-style {
-  .lt-panel:not([hidden]) {
-    transform: var(--lt-panel-away);
+  .lt-card:not([hidden]) {
+    transform: var(--lt-card-away);
     opacity: 0;
   }
 }
 
-.lt-panel-head {
+.lt-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -445,19 +454,24 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   border-bottom: 1px solid var(--lt-border);
 }
 
-.lt-panel-head h2 {
+.lt-card-head h2 {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
 }
 
-.lt-panel-body {
+/* Focus moves to the title when the card opens, for screen readers; it is no control to ring. */
+.lt-card-head h2:focus {
+  outline: none;
+}
+
+.lt-card-body {
   flex: 1;
   overflow-y: auto;
   padding: var(--lt-space-3) var(--lt-space-4);
 }
 
-.lt-panel blockquote {
+.lt-card blockquote {
   margin: 0 0 var(--lt-space-3);
   padding: var(--lt-space-2) var(--lt-space-3);
   border-left: 3px solid var(--lt-accent);
@@ -465,7 +479,7 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   color: var(--lt-text);
 }
 
-.lt-panel textarea {
+.lt-card textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 6rem;
@@ -475,12 +489,45 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   border-radius: var(--lt-radius);
   background: var(--lt-background);
   color: var(--lt-text);
+  resize: vertical; /* taller only, and never past half the screen: it stays inside the card */
+  max-width: 100%;
+  max-height: 50vh;
 }
 
-.lt-panel label {
+.lt-card form {
+  margin-top: var(--lt-space-4);
+}
+
+/* Labels (the form's, a message's author and time, a thread's number and standing) are the site's
+   small mono capitals. */
+.lt-card label,
+.lt-card-body > h3,
+.lt-message-head,
+.lt-thread-link .lt-muted {
+  font-family: var(--lt-font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lt-card label {
   display: block;
-  font-weight: 600;
+  color: var(--lt-muted);
   margin-bottom: var(--lt-space-1);
+}
+
+.lt-file-input {
+  display: none; /* Attach opens it */
+}
+
+.lt-message-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--lt-space-2) 0;
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius);
 }
 
 .lt-actions {
@@ -536,8 +583,8 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   margin-bottom: var(--lt-space-1);
 }
 
-.lt-panel h3 {
-  font-size: 0.8rem;
+.lt-card-body > h3 {
+  color: var(--lt-muted);
   margin: var(--lt-space-4) 0 var(--lt-space-2);
 }
 
@@ -574,17 +621,22 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
   white-space: nowrap;
 }
 
-/* Phone width: the panel is a sheet over the bottom of the page. */
+/* Phone width: the card is a sheet over the bottom of the page. */
 @media (max-width: 40em) {
-  .lt-panel {
+  .lt-card,
+  .lt-card.lt-anchored {
+    position: fixed;
     top: auto;
     left: 0;
+    right: 0;
+    bottom: 0;
     width: 100vw;
     max-height: 75vh;
-    border-left: 0;
+    border: 0;
     border-top: 1px solid var(--lt-border);
+    border-radius: 0;
     box-shadow: 0 -2px 12px var(--lt-shadow-soft);
-    --lt-panel-away: translateY(16px); /* a sheet rises */
+    --lt-card-away: translateY(16px); /* a sheet rises */
   }
 
   .lt-toolbar {
@@ -594,8 +646,7 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
 
   /* The sheet covers the bottom of the screen, so the toolbar moves to the top. It can't glide
      the height of the screen past the sheet, so it fades in where it lands, as the sheet moves. */
-  body:has(.lt-panel:not([hidden])) .lt-toolbar {
-    right: var(--lt-space-2); /* outweighs the wide-screen rule above, which this one matches too */
+  body:has(.lt-card:not([hidden])) .lt-toolbar {
     top: var(--lt-space-2);
     bottom: auto;
     animation: lt-toolbar-top var(--lt-pace) var(--lt-ease);
@@ -617,7 +668,7 @@ body:has(.lt-panel:not([hidden])) .lt-toolbar {
 @media (prefers-reduced-motion: reduce) {
   .lt-toolbar,
   .lt-toolbar .lt-button,
-  .lt-panel {
+  .lt-card {
     transition: none;
     animation: none !important; /* outweighs the phone toolbar's rules, which are more specific */
   }

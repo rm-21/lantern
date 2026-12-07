@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import socket
@@ -11,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from lantern import auth, git_repo, improve, space
+from lantern import attachments, auth, git_repo, improve, space
 from lantern.check import Finding, check, folder_tree, load_manifest
 from lantern.forge.base import READER, Closure, Health, Message, NotFoundError, Thread, ThreadMeta
 from lantern.git_repo import Clone
@@ -178,6 +179,7 @@ class FakeForge:
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.stored: dict[int, Thread] = {}
+        self.files: dict[str, bytes] = {}
         self.calls: list[str] = []
         self.fail: Exception | None = None
         self.failing: str | None = None
@@ -231,6 +233,16 @@ class FakeForge:
         self._call("reopen")
         self.stored[number] = replace(self._get(number), closure=None)
 
+    def add_file(self, name: str, data: bytes) -> None:
+        self._call("add_file")
+        self.files[name] = data
+
+    def file(self, name: str) -> bytes:
+        self._call("file")
+        if name not in self.files:
+            raise NotFoundError(f"no file {name}")
+        return self.files[name]
+
     def health(self) -> Health:
         self._call("health")
         return Health(self.token_expires_at)
@@ -254,10 +266,20 @@ def serve_app(
 ) -> Iterator[tuple[int, FakeForge]]:
     """Run the web server on 127.0.0.1 in a thread over a fake forge; yields its port and the forge, then stops it."""
     forge = FakeForge(clock)
-    api = threads.Threads(forge, builder.served, clock) if with_threads else None
+    api = threads.Threads(forge, builder.served, clock, builder.data / app.FILES_DIR) if with_threads else None
     server = app.make_server(builder, "127.0.0.1", port, api=api, origin=origin, threads_off=threads_off)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     yield server.server_address[1], forge
     server.shutdown()
     server.server_close()
+
+
+# ── files attached to threads ────────────────────────────────────────────────
+
+KIND = {kind.extension: kind for kind in attachments.KINDS}
+"""Each kind of file taken, by its extension."""
+PNG = b"\x89PNG\r\n\x1a\nscreenshot"
+PNG_NAME = f"{hashlib.sha256(PNG).hexdigest()}.png"
+PDF = b"%PDF-1.7\nreport"
+PDF_NAME = f"{hashlib.sha256(PDF).hexdigest()}.pdf"

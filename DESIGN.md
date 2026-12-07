@@ -18,7 +18,7 @@ live in each machine's config and in the deployment (dotfiles).
 3. A container on the Legion fetches that repo every 2 minutes, checks it again and builds one website with
    Zensical.
 4. You read at `https://lantern.<domain>`. Select a passage → **Discuss** → your question becomes a thread
-   (a GitHub Issue) shown beside the passage.
+   (a GitHub Issue) shown in a card under the passage.
 5. You, or an agent you start, run `lantern feedback` in the project, answer with `lantern reply`, improve
    the note, publish, and `lantern resolve` the thread.
 
@@ -205,7 +205,7 @@ Lantern-Source: <project commit sha, or "uncommitted">
   changed, copies the rest from the last copy, and swaps the new copy in once it is complete. Pages are
   asked of the site first; when it can't be reached, or hasn't answered within 4 s (a phone on the tailnet
   without a connection sends requests that never come back), the copy answers, with a note at the top: "this
-  is the copy saved on this device on <date>". Threads aren't in the copy: the panel says it is offline. A
+  is the copy saved on this device on <date>". Threads aren't in the copy: the thread card says it is offline. A
   page the copy doesn't hold says so and links to the saved home page. The copy costs about as much space as
   the site (Mermaid alone is about 5.5 MB). Safari, and every browser on an iPhone, may delete a site's saved data
   after 7 days without a visit, unless the site was added to the Home Screen.
@@ -214,8 +214,10 @@ Lantern-Source: <project commit sha, or "uncommitted">
 1. On a page, select a passage (or tap a paragraph on a phone) → **Discuss** → write a question. A selection
    is kept within one paragraph, list item, table cell or code block; selecting into an island, diagram or
    formula trims it to the text part.
-2. The service makes it a GitHub Issue, with the passage stored in a hidden block (§8.3). It shows beside the
-   passage (on a phone, in a panel sliding up from the bottom). Reply there as often as you like.
+2. The service makes it a GitHub Issue, with the passage stored in a hidden block (§8.3). It shows in a card
+   just under the passage (on a phone, in a sheet sliding up from the bottom). Reply there as often as you
+   like. A question or reply can carry images, PDFs and text files (§8.5): pick them with **Attach**, paste a
+   screenshot, or drop a file on the text box.
 3. An improver, in the project, runs `lantern feedback`: open threads for this project, those waiting on the
    improver first, then those waiting on the reader, each oldest waiting first (removed notes last, step 7):
    ```
@@ -225,11 +227,13 @@ Lantern-Source: <project commit sha, or "uncommitted">
      │ you: Why 200 ms? Where does that number come from?
      └
    ```
-   No open threads → "no open threads", exit 0. Each thread is matched to its source file by the note `id`,
-   then by its page path. The line number is found by searching the source ("line unknown" when that
-   fails). Here "your turn" means the improver's: the last message is from you, the reader; otherwise it
-   is "the reader's turn". `--json` gives the same fields. `--all` works outside a project too, naming
-   each note by its path in the space.
+   Files a message links to (§8.5) are downloaded to `~/.cache/lantern/files/` and listed after the block,
+   one `file: <path>` line each (`<name> (not on GitHub)` when the file is missing), so an agent can look at
+   a screenshot; they are data too. No open threads → "no open threads", exit 0. Each thread is matched to
+   its source file by the note `id`, then by its page path. The line number is found by searching the source
+   ("line unknown" when that fails). Here "your turn" means the improver's: the last message is from you,
+   the reader; otherwise it is "the reader's turn". `--json` gives the same fields, each message with its
+   `files` (name and path). `--all` works outside a project too, naming each note by its path in the space.
 4. `lantern reply 42 "…" --as <name>` (or with `LANTERN_AGENT` set) answers in the thread (reopening it if it
    was closed).
 5. To improve the note: edit it, `lantern publish`, then `lantern resolve 42`. That closes the thread with
@@ -367,7 +371,7 @@ line, rule and fix. It checks:
 ## 7. The design kit and islands
 
 ### 7.1 What it is
-`lantern.css` and `lantern.js` (with `threads.js`, the thread panel, `home.js`, the home page's
+`lantern.css` and `lantern.js` (with `threads.js`, the threads, `home.js`, the home page's
 controls, and `share.js`, a note's Share link, which it imports), loaded on every page
 with `site.css` (the look of the pages around the notes, §7.5), plus vendored copies of Chart.js, KaTeX,
 Mermaid and rough.js (all MIT) and of three fonts (OFL). Plain static files: no JS build step. The
@@ -451,9 +455,10 @@ the theme's.
   Colours come for the light scheme (warm paper and ink) and the dark one (lamplight): text, heading, muted and faint text, background, surface, code background, border, the accent
   (for text) and its stronger line colour (for rules), link, two washes, marks, warning and error, code
   colours, six series colours and the logo's. Every text colour meets WCAG AA on every background it is used
-  on; the browser tests run axe on the content, header, sidebars, panel and toolbar, light and dark.
+  on; the browser tests run axe on the content, header, sidebars, thread card and toolbar, light and dark.
 - **Type:** Schibsted Grotesk for text and headings, Geist Mono for code and for labels (small capitals:
-  dates, tags, callout titles, table heads, "/ PROJECTS"), and Shantell Sans for everything drawn by hand.
+  dates, tags, callout titles, table heads, "/ PROJECTS", the thread card's form labels, authors, times
+  and thread numbers), and Shantell Sans for everything drawn by hand.
   The fonts are vendored (`kit/vendor`, in LOCK) and the two every page uses are preloaded. Body text is
   19px on a desktop, 18px on a tablet and 17px on a phone. Geist Mono's box-drawing subset is vendored too
   (loaded only by a page that uses it), so a text diagram's lines keep the code font's cell width and line
@@ -488,14 +493,15 @@ the theme's.
   The home page lists projects and recent updates as flat rows under mono labels. Below desktop width the
   drawer lists the projects, and on a phone code, tables, charts and diagrams stay inside the text's edges.
 - **Motion:** the logo's lit flame flickers in bursts of about two seconds (as the page opens, every 15 to
-  20 s, when the logo is hovered and when it lights again) and stands still between them, so the browser draws
-  no frames while nothing moves; content rises in (the title, then the summary,
-  then the rest), a linked heading glows once, foldable sections slide open (in the drawer, a project's
-  list folds on the curve its chevron turns on), the panel slides in and out (on a phone the buttons
-  fade in at the top while it is open, and at the bottom once it closes), and charts grow in when first drawn (not again when
-  the theme changes). Durations and the easing are tokens: quick for hover, the rest at one pace, and the
-  flame going out or lighting slower; the charts' grow-in, a heading's glow and the flame's flicker
-  have their own, longer times. Nothing moves for a reader who asks for reduced motion.
+  20 s, when the logo is hovered and when it lights again) and stands still between them, so the browser
+  draws no frames while nothing moves; content rises in (the title, then the summary, then the rest), a
+  linked heading glows once, foldable sections slide open (in the drawer, a project's list folds on the
+  curve its chevron turns on), the thread card rises and fades in and out (on a phone, where it is a sheet,
+  the buttons fade in at the top while it is open, and at the bottom once it closes), and charts grow in
+  when first drawn (not again when the theme changes). Durations and the easing are tokens: quick for hover,
+  the rest at one pace, and the flame going out or lighting slower; the charts' grow-in, a heading's glow
+  and the flame's flicker have their own, longer times. Nothing moves for a reader who asks for reduced
+  motion.
 - **Upgrading Zensical:** `site.css` styles the theme's classes and variables and `theme/partials/header.html`
   is a copy of the theme's header (`logo.html` replaces the logo it and the drawer include), none of which
   Zensical promises to keep. Every upgrade gets a look
@@ -523,6 +529,8 @@ Python would otherwise ignore it).
 | `POST /api/threads` | `{note, page, quote, prefix, suffix, heading, body}` | `Thread` |
 | `POST /api/threads/<n>/messages` | `{body}` | `Message` (reopens a closed thread) |
 | `POST /api/threads/<n>/close` | `{}` | `Thread` |
+| `POST /api/files` | the file's bytes, sent as its type | `{name, url}` (§8.5) |
+| `GET /api/files/<name>` | | the file: an image to show, any other kind as a download |
 | `GET /api/status` | | `{version, commit, built_at, last_fetch_at, next_fetch_at, ok, stale, error, threads_ok, token_expires_at, token_expires_soon}` |
 
 A `Thread` is its number, its `ThreadMeta` fields (§8.3), `open`, `closure` (how it was closed: `how`,
@@ -539,9 +547,9 @@ address of the deployment), and `threads_ok` is false.
   isn't a JSON object, a missing, empty or too long field, or a page that isn't the note's; 403 a write
   without the header or from another origin; 404 an unknown note or thread; 408 a write whose body stops
   arriving for 10 s (an idle connection is closed after as long); 411, 413 or 415 a write without a plain
-  length (chunked, or none), over 16 KB or not sent as JSON; 429 too many writes and 503 threads
-  unavailable (rate-limited, the token refused, GitHub unreachable), both with `Retry-After` when the time
-  is known; 500 anything unexpected, logged.
+  length (chunked, or none), over 16 KB (a file: 5 MB) or not sent as JSON (a file: not of a kind taken);
+  429 too many writes and 503 threads unavailable (rate-limited, the token refused, GitHub unreachable),
+  both with `Retry-After` when the time is known; 500 anything unexpected, logged.
 - **Note index:** the build writes `ids.json` (note key → page and path) next to the site; the service
   reloads it when a new site is swapped in. Writer and reader are the same code.
 - **`/api/status`** does its own judging: `ok` is true when there is a site and the last fetch and build
@@ -551,17 +559,25 @@ address of the deployment), and `threads_ok` is false.
   `check-legion` and the container health check only read flags. Other `/api/` paths answer a JSON 404;
   methods other than GET, HEAD and POST get the standard 501.
 
-### 8.2 The page's thread panel
-The panel handles loading, no threads, writing (the draft is kept until sent), a failed send (text kept,
+### 8.2 The page's thread card
+The card handles loading, no threads, writing (the draft is kept until sent), a failed send (text kept,
 **Retry**), too many writes, offline, and threads unavailable (token expired or GitHub down: a banner,
 Discuss off, reading unaffected). It takes focus when it opens and announces send results to screen readers.
 Times show as "3 days ago", with the date on hover.
 
 On a note page a toolbar holds **Discuss** (shown while a passage of the note is selected, at most 500
 characters) and **Threads (n)**, the open threads. Passages with threads are highlighted (closed ones
-underlined), and are reached by click, tap or keyboard. The panel is a side drawer, a sheet over the bottom
-of the page at phone width. Below desktop width the toolbar sits at the bottom left, clear of the theme's
-page-contents button at the bottom right. Offline is known from the browser's `offline` event, or from a
+underlined), and are reached by click, tap or keyboard. Like a comment in a shared document, a thread opens
+in a card just under its passage (a new one under the selection), level with the passage's start and kept
+within the window, and the page scrolls to show both. The list (Threads (n)), and a thread whose passage is
+gone, open in the same card just above the toolbar. A press anywhere outside the card, its toolbar and the
+passages closes it, and so does Escape; drafts are kept. At phone width the card is a sheet over the bottom
+of the page. Below desktop width the toolbar sits at the bottom left, clear of the theme's page-contents
+button at the bottom right. The text box grows only downwards, to half the screen at most, so it stays
+inside the card. Under it, **Attach** sits beside Send (§8.5); a file pasted or dropped on the box is
+attached too. Each file is sent as soon as it is chosen, and its link goes into the text where the caret
+is; Send waits until every file is sent. A file refused (a kind not taken, over 5 MB) says why under the
+box, and the text can still be sent. Offline is known from the browser's `offline` event, or from a
 send that can't reach the site: `navigator.onLine` is false wherever the browser sees no network interface.
 
 **Anchoring** (the W3C "text quote" idea): `quote`, `prefix` and `suffix` are taken from the **rendered** text,
@@ -634,6 +650,29 @@ reader, and it's why `feedback` treats every message as data (§10.4).
   token file (for trying the service outside the container). Data is at `/data` and the token at
   `/run/lantern/token` inside the container (§15.1).
 
+### 8.5 Files attached to threads
+GitHub's API can't attach a file to an issue, so Lantern keeps files itself, in `lantern-notes` on a
+branch of their own, `attachments` (decided 2026-12-07), which shares no history with `main`: clones fetch
+`main` only, so no machine downloads the files it doesn't ask for. The service makes the branch, holding a
+README, before the first file, and commits each file to it (`forge/github.py`, through the contents API, one
+upload at a time).
+
+- **Kinds** (`attachments.py`, the one home of these rules): PNG, JPEG, WebP and GIF images, shown in the
+  message; PDF and UTF-8 text (`.txt`, `.csv`, `.json`; `.log` and `.md` are sent as text) only download.
+  A file's first bytes must be its kind's, and text has no NUL, so nothing a browser could run (SVG, HTML)
+  is taken under another kind. At most 5 MB each; each counts as a write (§8.4).
+- **Names:** a file is named by its contents, `<sha256>.<extension>`: the same file sent twice is one file,
+  a file read back is checked against its name, and a name never needs escaping.
+- **Links:** the page puts `![name](/api/files/<name>)` (an image) or `[name](/api/files/<name>)` into the
+  text, so the message itself is all GitHub needs to hold. Only an attached image renders as an image
+  (§10.3); any other image is just its words.
+- **Serving:** `GET /api/files/<name>` answers from the service's copy (`/data/files`, made from each file
+  sent or read), else from GitHub, checked against the name, then copied. Images go `inline`, everything
+  else as an `attachment`, both with `Content-Security-Policy: sandbox`; the `ETag` is the name.
+- **Agents:** `lantern feedback` downloads the files messages link to (§3.5), with the machine token,
+  which can read contents already.
+- **Unsent drafts** leave their files on the branch. Accepted: they are small, and nothing lists them.
+
 ## 9. The site build
 
 The service keeps a full clone of `lantern-notes` (no `--depth`, so page dates are right: each page's date
@@ -695,7 +734,7 @@ the same way.
 | Token | Lives in | Permissions |
 |---|---|---|
 | One per machine (Mac, Legion) | `~/.config/lantern/token` (600) | Contents read/write, Issues read/write (Metadata read is added automatically) |
-| Service | `/data/apps/lantern/secrets/token` (600); the folder is mounted read-only at `/run/lantern` | Contents read, Issues read/write |
+| Service | `/data/apps/lantern/secrets/token` (600); the folder is mounted read-only at `/run/lantern` | Contents read/write (for attached files, §8.5), Issues read/write |
 
 - **Creating one** (GitHub → Settings → Developer settings → Fine-grained tokens): an expiry date; Resource
   owner: you; **Repository access: Only select repositories → `lantern-notes`** (the default, "Public
@@ -711,7 +750,7 @@ the same way.
   `Bearer` header. A redactor runs on errors and on the log handler; request bodies are never logged.
 - `/api/status` flags the service token 30 days before it expires (`check-legion` reports it), the CLI says
   so on a 401, and the page shows "threads unavailable: token expired".
-- **If a machine token leaks:** published notes and threads can be edited or deleted. The source stays in
+- **If a machine token, or the service token, leaks:** published notes and threads can be edited or deleted. The source stays in
   the projects, history in git, and threads in the export. Nothing else on GitHub is reachable.
 - **No branch protection:** for private repos it needs a paid GitHub plan. Accepted: every pusher is you or
   your agents, the CLI never force-pushes, and the projects hold the source.
@@ -728,7 +767,9 @@ the same way.
   empty folder, so a repository planted above it isn't read. (A project's own repo is read as it is: it is
   yours, not a folder agents write for you.) Before reusing the clone, `scratch` checks that it is what
   cloning made: a real folder, not a link; a config holding only the settings `git clone` writes, with the
-  remote's URL and fetch refspec and the main branch's remote and merge; no hook but git's own `.sample`
+  remote's URL, a fetch refspec of the main branch alone (clones are `--single-branch`, and every fetch names
+  `main`, so the `attachments` branch of §8.5 is never downloaded; a clone made before 0.1.8, which fetched
+  every branch, is cloned again once) and the main branch's remote and merge; no hook but git's own `.sample`
   files (clones are made with `--template=`, so new ones have none); and no `commondir` or `alternates`.
   Anything else, and it is cloned again. A known limit: the check runs once, at the start of a publish. An
   agent writing `.git/config` during the few seconds your own publish then runs (a `filter` driver, say)
@@ -759,9 +800,9 @@ the same way.
   also post into threads through the same-origin API (capped by the write limits). If this ever matters
   more, islands move into sandboxed iframes on a separate hostname (as SlashDocs does); they are already
   self-contained blocks, so that stays possible.
-- **API writes:** JSON only, with both `X-Lantern: 1` and an `Origin` equal to the site (none → refused).
+- **API writes:** JSON (or, for `POST /api/files`, the file's bytes sent as its type), with both `X-Lantern: 1` and an `Origin` equal to the site (none → refused).
 - **Thread text on the page:** rendered by the service from a small Markdown subset (paragraphs, emphasis,
-  code, lists, same-site links) and cleaned with `nh3` using a pinned allowlist of tags, attributes and URL
+  code, lists, same-site links, and images whose address is an attached image, `/api/files/<sha256>.<png|jpg|webp|gif>`) and cleaned with `nh3` using a pinned allowlist of tags, attributes and URL
   schemes. The page inserts only that HTML; GitHub's own HTML is never used. Invisible and bidi control
   characters are removed.
 
@@ -822,7 +863,9 @@ src/lantern/
                          (used by publish, improve, and cli for check)
   scaffold.py            init and new, with templates/
   publish.py             ownership, sync, commit, retry, unpublish; returns what it added, changed and removed
-  improve.py             feedback and its report, reply, resolve, threads on removed notes (uses forge, scratch, space)
+  improve.py             feedback and its report (downloading attached files), reply, resolve, threads on
+                         removed notes (uses forge, scratch, space, attachments)
+  attachments.py         files attached to threads: the kinds taken, names by contents, links, copies kept (§8.5)
   notes_md.py            a small Markdown scanner for notes (fences, islands, headings, callouts, links,
                          inline HTML), with line numbers: used by the checker and the renderer
   chart.py               lantern-chart blocks: their rows, inline or from a data file, read into one shape
@@ -833,10 +876,11 @@ src/lantern/
   site/                  model.py (site model, ids.json write and load, a note's charts read), zensical.py
                          (render(model, out, island_class=…)), share.py (a note as one Markdown file to
                          share), theme/ (Zensical template overrides)
-  service/               app.py (site + /api), threads.py (cache, limits, forge calls, daily backup),
+  service/               app.py (site + /api), threads.py (cache, limits, forge calls, attached files' copies,
+                         daily backup),
                          render_md.py (message Markdown → safe HTML), headers.py (the CSP), build_loop.py
   kit/                   lantern.css (tokens, fonts, components), site.css (the theme's look),
-                         lantern.js, threads.js (the thread panel), home.js (the home page's lists),
+                         lantern.js, threads.js (the thread card), home.js (the home page's lists),
                          share.js (the Share link), mermaid-look.js, offline.js (the
                          service worker keeping the offline copy), vendor/ (+ LOCK: version,
                          source, npm integrity and each file's sha256; licences), manifest.json, favicon.svg (the tab icon)
@@ -869,7 +913,7 @@ tests/
 5. Forge base and a fake forge, then the API and `threads.py`.
 6. The kit and gallery (with the vendored Mermaid and KaTeX, and `lantern-chart` rendering with its data file
    inlined; until then those blocks render as code), dates shown in local time (until then in UTC), then
-   the thread panel, with Playwright.
+   the thread card, with Playwright.
 7. `forge/github.py`, then `improve` (`feedback`, `reply`, `resolve`).
 8. dotfiles deployment, backup, `check-legion`.
 
@@ -910,8 +954,8 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 - **CLI output:** exact expected output for `check --json` (a golden file), `feedback` and `feedback --json`.
 - **Browser:** Playwright with the real headers (imported from `service/headers.py`): the gallery renders
   (charts, Mermaid, maths); anchoring finds a passage, survives an edit elsewhere, falls back after a
-  rewrite, and trims a selection that runs into an island; phone layout; every panel state; an
-  accessibility (axe) check, light and dark, of the content, the header, the sidebars, the panel and the
+  rewrite, and trims a selection that runs into an island; phone layout; every card state; an
+  accessibility (axe) check, light and dark, of the content, the header, the sidebars, the thread card and the
   toolbar (with motion reduced, so nothing is measured mid-fade); no page wider than a phone or tablet
   screen; islands sketched, or plain past the limit or when turned off; the home page's lists with many
   projects (filter, sort, "Show all", folding, recent pages by day); Share downloading the note's Markdown;
@@ -969,7 +1013,7 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
 | CLI on each machine | `~/.local/bin/lantern`: `uv tool install`, at the dotfiles pin |
 | Machine token | `~/.config/lantern/token` (600), readable by agents on purpose (§10.1) |
 | Publish scratch clone | `~/.cache/lantern/lantern-notes`: disposable, never a source, holds no token |
-| Service data (Legion) | `/data/apps/lantern/data` → `/data` in the container: `repo/`, `builds/`, `current` (§9), `backup/` |
+| Service data (Legion) | `/data/apps/lantern/data` → `/data` in the container: `repo/`, `builds/`, `current` (§9), `backup/`, `files/` (copies of attached files, §8.5) |
 | Service token (Legion) | `/data/apps/lantern/secrets/token` (600); the folder → `/run/lantern`, read-only (a folder, not the file: a file mount keeps the old file when the token is replaced) |
 
 `/data/apps/lantern` is 700 and blocked to agents. The live service never runs from a dev checkout.

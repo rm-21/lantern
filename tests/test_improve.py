@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 import pytest
-from helpers import NOTE_ID, Clock, FakeForge, clone_at, commit_publish, git, note, project_file, write
+from helpers import NOTE_ID, PNG, PNG_NAME, Clock, FakeForge, clone_at, commit_publish, git, note, project_file, write
 
 from lantern import improve, space
 from lantern.forge.base import READER, Closure, NotFoundError, Thread, ThreadMeta
@@ -162,7 +162,7 @@ def test_feedback_prints_each_thread_as_data(s: Space) -> None:
     s.clock.now += timedelta(minutes=5)
     s.forge.add_message(thread.number, "Because of the limit.", "claude")
     s.forge.add_message(thread.number, "Thanks", READER)
-    printed = improve.text_report(waiting(s))
+    printed = improve.text_report(waiting(s), {})
     assert printed == (
         f"#{thread.number} · orbit/fetching/limits.md:8 · your turn · opened 2026-12-05\n"
         "  > the fetcher waits 200 ms between calls\n"
@@ -179,18 +179,65 @@ def test_a_thread_waiting_on_the_reader_and_one_on_a_removed_note_say_so(s: Spac
     answered = s.ask()
     s.forge.add_message(answered.number, "Because.", "claude")
     s.ask(replace(META, note="orbit/01JF3K8V2Z", page="orbit/gone", quote="not found anywhere"))
-    first, second = improve.text_report(waiting(s)).split("\n#")
+    first, second = improve.text_report(waiting(s), {}).split("\n#")
     assert " · the reader's turn · " in first
     assert second.startswith("2 · orbit/gone (line unknown) · note removed · ")
 
 
+LOST = f"{'b' * 64}.pdf"
+
+
+def test_feedback_downloads_the_files_messages_link_to_and_lists_them_after_the_data(s: Space, tmp_path: Path) -> None:
+    s.forge.files[PNG_NAME] = PNG
+    thread = s.ask(body=f"See ![shot](/api/files/{PNG_NAME})")
+    s.forge.add_message(
+        thread.number, f"And [this](/api/files/{LOST}), and the shot again: /api/files/{PNG_NAME}", READER
+    )
+    folder = tmp_path / "files"
+    files = improve.download_files(s.forge, waiting(s), folder)
+    assert files == {PNG_NAME: folder / PNG_NAME, LOST: None}
+    assert (folder / PNG_NAME).read_bytes() == PNG
+    printed = improve.text_report(waiting(s), files)
+    assert printed.endswith(f"  └\n  file: {folder / PNG_NAME}\n  file: {LOST} (not on GitHub)\n")
+    [document] = improve.json_report(waiting(s), files)["threads"]  # ty: ignore[not-iterable] - the report's shape
+    assert [message["files"] for message in document["messages"]] == [
+        [{"name": PNG_NAME, "path": str(folder / PNG_NAME)}],
+        [{"name": LOST, "path": None}, {"name": PNG_NAME, "path": str(folder / PNG_NAME)}],
+    ]
+
+
+def test_a_file_downloaded_before_isnt_asked_for_again(s: Space, tmp_path: Path) -> None:
+    s.forge.files[PNG_NAME] = PNG
+    s.ask(body=f"![shot](/api/files/{PNG_NAME})")
+    improve.download_files(s.forge, waiting(s), tmp_path)
+    s.forge.calls.clear()
+    assert improve.download_files(s.forge, waiting(s), tmp_path) == {PNG_NAME: tmp_path / PNG_NAME}
+    assert "file" not in s.forge.calls
+
+
+def test_a_file_downloaded_before_but_since_changed_is_downloaded_again(s: Space, tmp_path: Path) -> None:
+    s.forge.files[PNG_NAME] = PNG
+    s.ask(body=f"![shot](/api/files/{PNG_NAME})")
+    (tmp_path / PNG_NAME).write_bytes(PNG + b"cut")
+    assert improve.download_files(s.forge, waiting(s), tmp_path) == {PNG_NAME: tmp_path / PNG_NAME}
+    assert (tmp_path / PNG_NAME).read_bytes() == PNG
+    assert "file" in s.forge.calls
+
+
+def test_a_file_with_other_contents_than_its_name_isnt_kept(s: Space, tmp_path: Path) -> None:
+    s.forge.files[PNG_NAME] = PNG + b"changed"
+    s.ask(body=f"![shot](/api/files/{PNG_NAME})")
+    assert improve.download_files(s.forge, waiting(s), tmp_path / "files") == {PNG_NAME: None}
+    assert not (tmp_path / "files").exists()
+
+
 def test_no_open_threads_says_so(s: Space) -> None:
-    assert improve.text_report(waiting(s)) == "no open threads\n"
+    assert improve.text_report(waiting(s), {}) == "no open threads\n"
 
 
 def test_feedback_as_json_keeps_the_message_text_in_its_own_fields(s: Space) -> None:
     thread = s.ask(body="Why \u202e?")
-    [document] = improve.json_report(waiting(s))["threads"]  # ty: ignore[not-iterable] - the report's shape
+    [document] = improve.json_report(waiting(s), {})["threads"]  # ty: ignore[not-iterable] - the report's shape
     assert document == {
         "number": thread.number,
         "note": META.note,
@@ -203,9 +250,9 @@ def test_feedback_as_json_keeps_the_message_text_in_its_own_fields(s: Space) -> 
         "opened_at": "2026-12-05T09:00:00Z",
         "heading": "Waiting",
         "quote": META.quote,
-        "messages": [{"author": READER, "body": "Why \u202e?", "created_at": "2026-12-05T09:00:00Z"}],
+        "messages": [{"author": READER, "body": "Why \u202e?", "created_at": "2026-12-05T09:00:00Z", "files": []}],
     }
-    assert improve.json_report([])["v"] == improve.JSON_VERSION
+    assert improve.json_report([], {})["v"] == improve.JSON_VERSION
 
 
 # ── reply and resolve ────────────────────────────────────────────────────────

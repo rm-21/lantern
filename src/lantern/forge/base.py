@@ -152,7 +152,10 @@ class AuthFailedError(ForgeError):
 
 
 class NotFoundError(ForgeError):
-    """No thread has that number (an issue that isn't a Lantern thread counts as none)."""
+    """No thread has that number, or no file has that name.
+
+    An issue that isn't a Lantern thread counts as no thread.
+    """
 
 
 class Forge(Protocol):
@@ -184,6 +187,14 @@ class Forge(Protocol):
 
     def reopen(self, number: int) -> None:
         """Open a closed thread again."""
+        ...
+
+    def add_file(self, name: str, data: bytes) -> None:
+        """Keep a file attached to a thread under ``name`` (:mod:`lantern.attachments`); again, it does nothing."""
+        ...
+
+    def file(self, name: str) -> bytes:
+        """A file kept with :meth:`add_file`; raises :class:`NotFoundError` when there is none with that name."""
         ...
 
     def health(self) -> Health:

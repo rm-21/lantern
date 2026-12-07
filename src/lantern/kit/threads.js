@@ -1,8 +1,11 @@
-// threads.js: the page's thread panel (DESIGN.md §8.2), started by lantern.js on note pages.
+// threads.js: the page's threads (DESIGN.md §8.2), started by lantern.js on note pages.
 //
 // It reads only the page contract, `<div data-lantern-note data-lantern-page>`, and the threads API
 // (§8.1). Select a passage, choose Discuss, and the question becomes a thread on it; threads show
-// as highlighted passages and in the panel, where they are read, answered and closed with Done.
+// as highlighted passages. A card opens just under the passage, where its thread is read, answered
+// and closed with Done; a press outside it, or Escape, closes the card. Threads (n) lists them all.
+// At phone width the card is a sheet over the bottom of the screen. Files are attached by Attach,
+// by pasting or by dropping them on the text box: each is sent first, then linked from the text.
 //
 // Anchoring follows the W3C "text quote" idea. The quote, prefix and suffix are taken from the
 // rendered text, NFC-normalised with whitespace collapsed; prefix and suffix stop at the edges of
@@ -17,6 +20,12 @@ const READER = "you"; // the author of what the reader writes (forge.base.READER
 const SKIPPED = ".lt-island, .lt-chart, .mermaid, .arithmatex, .headerlink, script, style, noscript, button";
 const BLOCKS = "p, li, dt, dd, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th, figcaption, summary, div";
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
+const GAP = 8; // px between the card and its passage, and the card and the window's edges
+const PHONE = "(max-width: 40em)"; // where the card is a sheet (lantern.css)
+const FILE_BYTES = 5 * 1024 * 1024; // the largest file the service takes (attachments.FILE_BYTES)
+const FILE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", pdf: "application/pdf", txt: "text/plain", log: "text/plain", md: "text/plain", csv: "text/csv", json: "application/json" }; // by extension (jpeg, log and md are other names for a kind taken), for a file the browser gives no type or one not taken
+const EXTENSIONS = Object.keys(FILE_TYPES).map((extension) => `.${extension}`).join(", ").replace(/, ([^,]*)$/, " or $1"); // the names taken, for a refusal
+const IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]); // shown in the message; the rest download
 
 /** Text as anchoring compares it: NFC, each run of whitespace one space. */
 const squash = (text) => text.normalize("NFC").replace(/\s+/g, " ");
@@ -208,13 +217,15 @@ class ApiError extends Error {
   }
 }
 
-async function request(method, path, body) {
+/** Ask the service; `body` is sent as JSON, or a file (a Blob) as itself, with its `type`. */
+async function request(method, path, body, type) {
+  const file = body instanceof Blob;
   let response;
   try {
     response = await fetch(path, {
       method,
-      headers: body === undefined ? {} : { "Content-Type": "application/json", "X-Lantern": "1" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { "Content-Type": file ? type : "application/json", "X-Lantern": "1" },
+      body: body === undefined || file ? body : JSON.stringify(body),
       credentials: "same-origin",
     });
   } catch {
@@ -256,7 +267,7 @@ function ago(iso) {
   return element;
 }
 
-// ── the panel ────────────────────────────────────────────────────────────────
+// ── the card ─────────────────────────────────────────────────────────────────
 
 /** Make an element, with attributes and children. */
 function make(tag, attributes = {}, ...children) {
@@ -280,7 +291,7 @@ function standing(thread) {
   return closure.note ? `resolved: ${closure.note}` : "resolved";
 }
 
-/** Start the panel for the note `root` wraps. */
+/** Start the threads for the note `root` wraps. */
 export function startThreads(root) {
   const note = root.dataset.lanternNote;
   const page = root.dataset.lanternPage;
@@ -293,49 +304,105 @@ export function startThreads(root) {
     passage: null, // the passage selected now, offered to Discuss
     drafts: new Map(), // text being written, by form: a new thread's passage, or a thread's number
     sending: false,
+    attaching: new Map(), // the files being sent, by form: how many
     offline: false, // the browser said it went offline, and hasn't said it is back
     failure: null, // the last send's failure, shown under its form
     places: new Map(), // each thread's number: its marks, or its heading, or nothing
   };
 
   const status = make("p", { class: "lt-visually-hidden", role: "status", "aria-live": "polite" });
-  const heading = make("h2", { id: "lt-panel-title", tabindex: "-1", text: "Threads" });
-  const body = make("div", { class: "lt-panel-body" });
-  const panel = make(
+  const heading = make("h2", { id: "lt-card-title", tabindex: "-1", text: "Threads" });
+  const body = make("div", { class: "lt-card-body" });
+  const card = make(
     "aside",
-    { class: "lt-panel", "aria-labelledby": "lt-panel-title", hidden: true },
-    make("div", { class: "lt-panel-head" }, heading, make("button", { class: "lt-button", type: "button", text: "Close", onclick: () => close() })),
+    { class: "lt-card", "aria-labelledby": "lt-card-title", hidden: true },
+    make("div", { class: "lt-card-head" }, heading, make("button", { class: "lt-button", type: "button", text: "Close", onclick: () => close() })),
     status,
     body,
   );
   const discuss = make("button", { class: "lt-button lt-primary", type: "button", text: "Discuss", hidden: true, onclick: () => compose() });
-  const toggle = make("button", { class: "lt-button", type: "button", "aria-expanded": "false", text: "Threads", onclick: () => (panel.hidden ? open() : close()) });
+  const toggle = make("button", { class: "lt-button", type: "button", "aria-expanded": "false", text: "Threads", onclick: () => (card.hidden ? openList() : close()) });
   const toolbar = make("div", { class: "lt-toolbar", role: "region", "aria-label": "Discuss this page" }, discuss, toggle);
   // Pressing Discuss mustn't move focus or clear the selection it is about.
   discuss.addEventListener("pointerdown", (event) => event.preventDefault());
   discuss.addEventListener("mousedown", (event) => event.preventDefault());
-  document.body.append(toolbar, panel);
+  document.body.append(toolbar, card);
 
   const announce = (text) => {
     status.textContent = "";
     setTimeout(() => (status.textContent = text), 50); // a change, so it is read even when repeated
   };
 
+  // ── where the card sits: under its passage, or over the toolbar ──
+
+  /** The passage the card is about, as a box on the screen; null when it has none on the page. */
+  function anchor() {
+    const view = state.view;
+    if (view.name === "new") return view.range?.getBoundingClientRect() ?? null;
+    const marks = view.name === "thread" ? state.places.get(view.number)?.marks ?? [] : [];
+    if (!marks.length) return null;
+    const first = marks[0].getBoundingClientRect();
+    const bottom = Math.max(...marks.map((mark) => mark.getBoundingClientRect().bottom));
+    return { top: first.top, left: first.left, bottom, width: first.width, height: bottom - first.top };
+  }
+
+  /** Put the card just under its passage, kept within the window's width; with `reveal`, scroll both into view. */
+  function placeCard(reveal) {
+    if (card.hidden) return;
+    const box = anchor();
+    const anchored = box !== null && box.width + box.height > 0 && !matchMedia(PHONE).matches;
+    card.classList.toggle("lt-anchored", anchored);
+    if (anchored) {
+      const widest = window.scrollX + document.documentElement.clientWidth - card.offsetWidth - GAP;
+      card.style.setProperty("--lt-card-top", `${Math.round(box.bottom + window.scrollY + GAP)}px`);
+      card.style.setProperty("--lt-card-left", `${Math.round(Math.max(window.scrollX + GAP, Math.min(box.left + window.scrollX, widest)))}px`);
+    }
+    if (!reveal) return;
+    if (!anchored) {
+      state.places.get(state.view.number)?.marks?.[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    const drawn = card.getBoundingClientRect();
+    let by = Math.max(0, drawn.bottom - window.innerHeight + GAP); // the card's foot into view,
+    by = Math.min(by, box.top - GAP); // but not the passage out of it
+    if (box.top < GAP) by = box.top - GAP; // the passage above the screen comes down
+    if (by !== 0) window.scrollBy({ top: by, behavior: "smooth" });
+  }
+
+  window.addEventListener("resize", () => placeCard(false));
+
+  // A press outside the card, its toolbar and the passages closes it; so does Escape.
+  document.addEventListener("pointerdown", (event) => {
+    const inside = card.contains(event.target) || toolbar.contains(event.target) || event.target.closest?.(".lt-mark");
+    if (!card.hidden && !inside) close(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !card.hidden) close(true);
+  });
+
   function open() {
-    panel.hidden = false;
+    card.hidden = false;
     toolbar.classList.remove("lt-sheet-closed");
     toggle.setAttribute("aria-expanded", "true");
     activate(state.view.name === "thread" ? state.view.number : null);
     render();
-    heading.focus();
+    placeCard(true);
+    heading.focus({ preventScroll: true });
   }
 
-  function close() {
-    panel.hidden = true;
+  /** Threads (n): the list, whatever the card showed when it was last closed (drafts are kept by form). */
+  function openList() {
+    state.view = { name: "list" };
+    open();
+  }
+
+  /** Close the card; with `refocus`, focus goes back to the Threads button (a press elsewhere keeps its own). */
+  function close(refocus = true) {
+    card.hidden = true;
     toolbar.classList.add("lt-sheet-closed"); // on a phone it fades back in at the bottom (lantern.css)
     toggle.setAttribute("aria-expanded", "false");
     activate(null);
-    toggle.focus();
+    if (refocus) toggle.focus();
   }
 
   function show(view) {
@@ -343,36 +410,38 @@ export function startThreads(root) {
     state.failure = null;
     activate(view.name === "thread" ? view.number : null);
     render();
-    heading.focus();
+    placeCard(true);
+    heading.focus({ preventScroll: true });
   }
 
   function activate(number) {
     root.querySelectorAll(".lt-mark.lt-active").forEach((mark) => mark.classList.remove("lt-active"));
-    const marks = state.places.get(number)?.marks ?? [];
-    marks.forEach((mark) => mark.classList.add("lt-active"));
-    marks[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
+    (state.places.get(number)?.marks ?? []).forEach((mark) => mark.classList.add("lt-active"));
   }
 
   function compose() {
     if (state.passage === null || tooLong(state.passage.quote) || state.unavailable !== null) return;
-    state.view = { name: "new", passage: state.passage };
+    const selection = window.getSelection();
+    const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    state.view = { name: "new", passage: state.passage, range };
     state.failure = null;
     open();
   }
 
-  // ── what the panel shows ──
+  // ── what the card shows ──
 
   function render() {
     renderToolbar();
     renderMarks();
-    if (panel.hidden) return;
-    const typing = document.activeElement?.tagName === "TEXTAREA" && panel.contains(document.activeElement) ? document.activeElement : null;
+    if (card.hidden) return;
+    const typing = document.activeElement?.tagName === "TEXTAREA" && card.contains(document.activeElement) ? document.activeElement : null;
     body.replaceChildren(...[...notices(), ...view()].filter((part) => part !== null));
     const again = typing === null ? null : document.getElementById(typing.id);
     if (again !== null && !again.disabled) {
-      again.focus();
+      again.focus({ preventScroll: true });
       again.setSelectionRange(typing.selectionStart, typing.selectionEnd);
     }
+    placeCard(false);
   }
 
   function renderToolbar() {
@@ -448,12 +517,41 @@ export function startThreads(root) {
     );
   }
 
-  function form(key, label, button, send) {
-    const id = "lt-text"; // the panel shows one form at a time
+  /** A form to write in, sending with `button`; `others`, more buttons, sit beside it and the Attach button. */
+  function form(key, label, button, send, ...others) {
+    const id = "lt-text"; // the card shows one form at a time
     const text = make("textarea", { id, name: "text", required: true, readonly: state.sending, oninput: (event) => state.drafts.set(key, event.target.value) });
     text.value = state.drafts.get(key) ?? "";
     const failed = state.failure?.key === key ? state.failure : null;
-    const submit = make("button", { class: "lt-button lt-primary", type: "submit", text: failed ? "Retry" : button, disabled: state.sending || state.unavailable !== null });
+    const refused = state.failure?.key === `attach ${key}` ? state.failure : null;
+    const attaching = state.attaching.get(key) ?? 0;
+    const submit = make("button", { class: "lt-button lt-primary", type: "submit", text: failed ? "Retry" : button, disabled: state.sending || attaching > 0 || state.unavailable !== null });
+    const files = make("input", {
+      class: "lt-file-input",
+      type: "file",
+      multiple: true,
+      accept: [...new Set(Object.values(FILE_TYPES))].join(",") + "," + Object.keys(FILE_TYPES).map((extension) => `.${extension}`).join(","),
+      tabindex: "-1",
+      "aria-hidden": "true",
+      onchange: (event) => [...event.target.files].forEach((file) => attach(key, file)),
+    });
+    const attachButton = make("button", { class: "lt-button", type: "button", text: "Attach", title: "Attach images, PDFs or text files (or paste or drop them on the box)", disabled: state.sending || state.unavailable !== null, onclick: () => files.click() });
+    const dropped = (list) => [...(list ?? [])]; // a FileList, of what was pasted or dropped
+    text.addEventListener("paste", (event) => {
+      const pasted = dropped(event.clipboardData?.files);
+      if (!pasted.length) return; // text pastes as text
+      event.preventDefault();
+      pasted.forEach((file) => attach(key, file));
+    });
+    text.addEventListener("dragover", (event) => {
+      if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+    });
+    text.addEventListener("drop", (event) => {
+      const given = dropped(event.dataTransfer?.files);
+      if (!given.length) return;
+      event.preventDefault();
+      given.forEach((file) => attach(key, file));
+    });
     return make(
       "form",
       {
@@ -464,9 +562,49 @@ export function startThreads(root) {
       },
       make("label", { for: id, text: label }),
       text,
-      failed ? make("p", { class: "lt-error", role: "alert", text: failed.message }) : null,
-      make("div", { class: "lt-actions" }, submit),
+      attaching > 0 ? make("p", { class: "lt-muted", text: attaching === 1 ? "Attaching a file…" : `Attaching ${attaching} files…` }) : null,
+      (failed ?? refused) ? make("p", { class: "lt-error", role: "alert", text: (failed ?? refused).message }) : null,
+      make("div", { class: "lt-actions" }, submit, attachButton, ...others),
+      files,
     );
+  }
+
+  /** Send a file, then link it from the text where the caret is: an image to be shown, anything else to download. */
+  async function attach(key, file) {
+    const taken = Object.values(FILE_TYPES);
+    const type = taken.includes(file.type) ? file.type : FILE_TYPES[file.name.split(".").pop()?.toLowerCase()] ?? ""; // a type the browser guessed (a .csv as Excel's) yields to the extension
+    const fail = (message) => {
+      state.failure = { key: `attach ${key}`, message: `Not attached: ${message}.` }; // not a failed send: no Retry
+      announce(state.failure.message);
+      render();
+    };
+    if (!taken.includes(type)) return fail(`${file.name} isn't a kind taken: send ${EXTENSIONS}`);
+    if (file.size > FILE_BYTES) return fail(`${file.name} is over ${FILE_BYTES / 1024 / 1024} MB`);
+    state.attaching.set(key, (state.attaching.get(key) ?? 0) + 1);
+    state.failure = null;
+    render();
+    try {
+      const { url } = await request("POST", "/api/files", file, type);
+      const words = (file.name && file.name !== "image.png" ? file.name : "screenshot").replace(/[[\]\\]/g, "") || "file";
+      const link = `${IMAGES.has(type) ? "!" : ""}[${words}](${url})`;
+      const box = document.getElementById("lt-text");
+      const draft = state.drafts.get(key) ?? "";
+      if (box !== null && box.value === draft) {
+        const before = draft.slice(0, box.selectionStart);
+        const spaced = `${before && !/\s$/.test(before) ? " " : ""}${link} `;
+        box.setRangeText(spaced, box.selectionStart, box.selectionEnd, "end");
+        state.drafts.set(key, box.value);
+      } else {
+        state.drafts.set(key, `${draft}${draft && !/\s$/.test(draft) ? " " : ""}${link} `);
+      }
+      announce(`${words} attached.`);
+    } catch (problem) {
+      if (!(problem instanceof ApiError)) throw problem;
+      fail(problem.message); // a file refused doesn't turn threads off: the text can still be sent
+    } finally {
+      state.attaching.set(key, state.attaching.get(key) - 1);
+      render();
+    }
   }
 
   function newThreadView(passage) {
@@ -481,8 +619,8 @@ export function startThreads(root) {
           clearSelection();
           return { name: "thread", number: thread.number };
         }),
+        make("button", { class: "lt-button", type: "button", text: "Cancel", onclick: () => show({ name: "list" }) }),
       ),
-      make("div", { class: "lt-actions" }, make("button", { class: "lt-button", type: "button", text: "Cancel", onclick: () => show({ name: "list" }) })),
     ];
   }
 
@@ -491,6 +629,9 @@ export function startThreads(root) {
     const messages = thread.messages.map((message) => {
       const text = make("div", { class: "lt-message-body" });
       text.innerHTML = message.html; // cleaned by the service to a small subset of HTML (DESIGN.md §10.3)
+      for (const image of text.querySelectorAll("img")) {
+        image.replaceWith(make("a", { href: image.getAttribute("src"), target: "_blank", rel: "noopener", title: "Open the image" }, image.cloneNode()));
+      }
       return make("article", { class: "lt-message" }, make("div", { class: "lt-message-head" }, make("strong", { text: message.author }), ago(message.created_at)), text);
     });
     const earlier = spot?.marks?.length ? null : make("p", { class: "lt-muted", text: "About an earlier version of the page: this passage isn't in it any more." });
@@ -510,20 +651,20 @@ export function startThreads(root) {
           thread.closure = null;
           return state.view;
         }),
+        thread.open
+          ? make("button", {
+              class: "lt-button",
+              type: "button",
+              text: "Done",
+              disabled: state.sending || state.unavailable !== null,
+              onclick: () =>
+                send(`done-${thread.number}`, "Thread closed.", async () => {
+                  Object.assign(thread, await request("POST", `/api/threads/${thread.number}/close`, {}));
+                  return state.view;
+                }),
+            })
+          : null,
       ),
-      thread.open
-        ? make("div", { class: "lt-actions" }, make("button", {
-            class: "lt-button",
-            type: "button",
-            text: "Done",
-            disabled: state.sending || state.unavailable !== null,
-            onclick: () =>
-              send(`done-${thread.number}`, "Thread closed.", async () => {
-                Object.assign(thread, await request("POST", `/api/threads/${thread.number}/close`, {}));
-                return state.view;
-              }),
-          }))
-        : null,
       state.failure?.key === `done-${thread.number}` ? make("p", { class: "lt-error", role: "alert", text: state.failure.message }) : null,
     ];
   }
@@ -536,8 +677,10 @@ export function startThreads(root) {
     try {
       const next = await write();
       state.drafts.delete(key);
+      const moved = next !== state.view;
       state.view = next;
       activate(next.name === "thread" ? next.number : null);
+      if (moved) requestAnimationFrame(() => placeCard(true)); // a new thread's card moves to its passage, marked now
       announce(done);
     } catch (problem) {
       if (!(problem instanceof ApiError)) throw problem;
@@ -547,8 +690,8 @@ export function startThreads(root) {
     } finally {
       state.sending = false;
       render();
-      // the button pressed was replaced: keep the reader in the panel, at the text kept or at the top
-      if (!panel.contains(document.activeElement)) (state.failure === null ? heading : document.getElementById("lt-text") ?? heading).focus();
+      // the button pressed was replaced: keep the reader in the card, at the text kept or at the top
+      if (!card.contains(document.activeElement)) (state.failure === null ? heading : document.getElementById("lt-text") ?? heading).focus();
     }
   }
 
@@ -594,7 +737,7 @@ export function startThreads(root) {
 
   function openThread(mark) {
     show({ name: "thread", number: Number(mark.dataset.thread) });
-    if (panel.hidden) open();
+    if (card.hidden) open();
   }
 
   root.addEventListener("click", (event) => {
@@ -623,7 +766,7 @@ export function startThreads(root) {
     pending = setTimeout(() => {
       const selection = window.getSelection();
       state.passage = selection.rangeCount ? passageOf(root, selection.getRangeAt(0)) : null;
-      renderToolbar(); // not the panel: the selection moves while the reader types in it
+      renderToolbar(); // not the card: the selection moves while the reader types in it
     }, 150);
   });
 

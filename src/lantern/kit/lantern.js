@@ -2,7 +2,7 @@
 //
 // It gives islands the `lantern` API (island, slider, draw), draws `lantern-chart` blocks with
 // the vendored Chart.js and maths with the vendored KaTeX (each loaded only on pages that use
-// it), shows dates in the reader's time zone, and starts the thread panel on note pages. Module
+// it), shows dates in the reader's time zone, and starts the threads on note pages. Module
 // scripts run in order once the page is parsed, so the API exists before any island's script runs.
 //
 // Charts and islands look drawn by hand (DESIGN.md §7.5): with the vendored rough.js, loaded on

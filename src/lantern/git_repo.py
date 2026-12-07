@@ -26,6 +26,8 @@ GIT_LIMIT_SECONDS = 10 * 60.0
 """How long one git command may run before it is stopped: a remote that stalls never hangs lantern."""
 BRANCH = "main"
 REMOTE = "origin"
+MAIN_REFSPEC = f"+refs/heads/{BRANCH}:refs/remotes/{REMOTE}/{BRANCH}"
+"""The main branch, fetched alone: other branches (of files attached to threads) are never fetched."""
 MIN_GIT = (2, 31)
 """The first git that reads ``GIT_CONFIG_COUNT``, which carries the token and the settings that keep git safe."""
 _MIN_TEXT = ".".join(map(str, MIN_GIT))
@@ -219,7 +221,10 @@ class Clone:
         raise GitError(f"git {_command(args)} failed: {said}")
 
     def clone(self) -> None:
-        """Clone the repo's main branch into the folder, which must not exist."""
+        """Clone the repo's main branch, and only it, into the folder, which must not exist.
+
+        Other branches (``attachments``, of files attached to threads) are never fetched.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.git(
             "clone",
@@ -229,6 +234,7 @@ class Clone:
             REMOTE,
             "--branch",
             BRANCH,
+            "--single-branch",
             "--",
             self.url,
             str(self.path),
@@ -266,7 +272,7 @@ class Clone:
             return f"{config} can't be read"
         expected = {
             f"remote.{REMOTE}.url": self.url,
-            f"remote.{REMOTE}.fetch": f"+refs/heads/*:refs/remotes/{REMOTE}/*",
+            f"remote.{REMOTE}.fetch": MAIN_REFSPEC,
             f"branch.{BRANCH}.remote": REMOTE,
             f"branch.{BRANCH}.merge": f"refs/heads/{BRANCH}",
         }
@@ -277,13 +283,13 @@ class Clone:
         return None
 
     def fetch(self) -> str:
-        """Fetch the remote, from the clone's URL.
+        """Fetch the remote's main branch, and only it, from the clone's URL.
 
         Returns:
             The id of the remote's main branch.
         """
         self.git("remote", "set-url", REMOTE, self.url)
-        self.git("fetch", "--quiet", "--prune", REMOTE)
+        self.git("fetch", "--quiet", "--prune", REMOTE, MAIN_REFSPEC)
         return self.remote_head()
 
     def remote_head(self) -> str:
