@@ -209,16 +209,21 @@ def draw_charts(page: Page) -> None:
 
 
 def settled(page: Page) -> None:
-    """Wait until every animation with an end has ended, so what is measured is where things come to rest.
+    """Wait until every animation with an end has ended and the page has stopped scrolling.
 
-    The flame's flicker runs for ever, so only animations with a set number of runs are waited for.
+    What is measured is then where things come to rest. The flame's flicker runs for ever, so only
+    animations with a set number of runs are waited for; a smooth scroll is no animation, so it is
+    over once the page is where it was a few frames before.
     """
-    until(
-        lambda: page.evaluate(
-            "document.getAnimations().every(a => a.playState !== 'running'"
-            " || a.effect?.getComputedTiming().iterations === Infinity)"
-        )
-    )
+    still = """() => new Promise(done => {
+      const at = [scrollX, scrollY];
+      const ended = document.getAnimations().every(a => a.playState !== 'running'
+        || a.effect?.getComputedTiming().iterations === Infinity);
+      let frames = 3;
+      const tick = () => --frames ? requestAnimationFrame(tick) : done(ended && scrollX === at[0] && scrollY === at[1]);
+      requestAnimationFrame(tick);
+    })"""
+    until(lambda: page.evaluate(still))
 
 
 def until(condition: Callable[[], object], seconds: float = 5) -> None:
@@ -447,23 +452,26 @@ def test_a_foldable_section_slides_open_and_shut_without_a_jump(site: Site, brow
     summary = page.locator(".md-typeset details > summary").first
     summary.scroll_into_view_if_needed()
     outer = "s => s.getBoundingClientRect().height + parseFloat(getComputedStyle(s).marginBottom)"
+    # Each frame's time is kept with its height: a busy machine drops frames, and a step over two frames
+    # is twice as long without being a jump. Speeds, in pixels a frame of 60 a second, are what is compared.
     record = """d => new Promise(done => {
-      const heights = [d.getBoundingClientRect().height], start = performance.now();
-      const tick = () => {
-        heights.push(d.getBoundingClientRect().height);
-        performance.now() - start < 700 ? requestAnimationFrame(tick) : done(heights);
+      const frames = [[performance.now(), d.getBoundingClientRect().height]], start = frames[0][0];
+      const tick = (now) => {
+        frames.push([now, d.getBoundingClientRect().height]);
+        now - start < 700 ? requestAnimationFrame(tick) : done(frames);
       };
       requestAnimationFrame(tick);
     })"""
     closed = summary.evaluate(outer)
     for _ in ("open", "shut"):
-        heights = page.locator(".md-typeset details").first.evaluate(
+        frames = page.locator(".md-typeset details").first.evaluate(
             f"d => {{ const moving = ({record})(d); d.querySelector('summary').click(); return moving }}"
         )
-        steps = [abs(b - a) for a, b in itertools.pairwise(heights) if abs(b - a) > 0.05]
-        assert len(steps) > 5, steps  # it moved over several frames
-        assert steps[0] > steps[1] - 2, steps  # easing out from the first frame: no jump before the slide
-        assert steps[-1] < 1, steps  # and settled, rather than jumping at the end
+        moves = [(abs(b - a), t2 - t1) for (t1, a), (t2, b) in itertools.pairwise(frames) if abs(b - a) > 0.05]
+        speeds = [step / max(took, 1) * 1000 / 60 for step, took in moves]
+        assert len(moves) > 5, moves  # it moved over several frames
+        assert speeds[0] > speeds[1] - 2, speeds  # easing out from the first frame: no jump before the slide
+        assert moves[-1][0] < 1, moves  # and settled, rather than jumping at the end
         assert summary.evaluate(outer) == closed  # only the body slides; the summary keeps its size
 
 
@@ -657,7 +665,6 @@ def test_a_threads_card_opens_just_under_its_passage_and_a_press_outside_or_esca
     mark = page.locator(".lt-mark").first
     mark.click()
     card_box(page)
-    page.wait_for_timeout(500)  # the page may scroll to show the card whole
     passage, card = mark.bounding_box(), card_box(page)
     assert passage is not None
     assert card["y"] == pytest.approx(passage["y"] + passage["height"] + 8, abs=3)  # just under the passage
@@ -735,19 +742,24 @@ def test_a_new_threads_card_opens_under_the_selection_and_moves_to_its_passage(s
     select(page, "the service counts its calls", 1)
     page.get_by_role("button", name="Discuss", exact=True).click()
     card = card_box(page)
-    page.wait_for_timeout(500)  # the page may scroll to show the card whole
-    card = card_box(page)
+    # Each passage measured in the same frame as the card: the page may still be scrolling to show it whole.
     chosen = page.evaluate(
-        "(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.left, r.bottom]; })()"
+        """() => {
+          const r = getSelection().getRangeAt(0).getBoundingClientRect();
+          return [r.left, document.querySelector('.lt-card').getBoundingClientRect().top - r.bottom];
+        }"""
     )
-    assert card["y"] == pytest.approx(chosen[1] + 8, abs=3)
+    assert chosen[1] == pytest.approx(8, abs=3)  # just under the selection
     assert card["x"] == pytest.approx(min(chosen[0], 1280 - card["width"] - 8 - 15), abs=20)  # kept on the page
     page.get_by_label("Your question").fill("Again?")
     page.get_by_role("button", name="Send").click()
     page.get_by_text("Again?").wait_for()
-    mark = page.locator(".lt-mark").first.bounding_box()
-    assert mark is not None
-    assert card_box(page)["y"] == pytest.approx(mark["y"] + mark["height"] + 8, abs=3)
+    card_box(page)
+    under = page.evaluate(
+        "() => document.querySelector('.lt-card').getBoundingClientRect().top"
+        " - document.querySelector('.lt-mark').getBoundingClientRect().bottom"
+    )
+    assert under == pytest.approx(8, abs=3)  # moved to just under its passage
 
 
 def test_the_list_opens_over_the_toolbar_and_on_a_phone_the_card_is_a_sheet(site: Site, browser: Browser) -> None:
