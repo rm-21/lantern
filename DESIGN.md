@@ -496,6 +496,7 @@ the theme's.
   project open on its pages on one continuous line with the current page marked on it.
   The home page lists projects and recent updates as flat rows under mono labels. Below desktop width the
   drawer lists the projects, and on a phone code, tables, charts and diagrams stay inside the text's edges.
+  Every scrollbar (the page's, the card's, a wide table's) is thin, in the faint ink, on no track.
 - **Motion:** the logo's lit flame flickers in bursts of about two seconds (as the page opens, every 15 to
   20 s, when the logo is hovered and when it lights again) and stands still between them, so the browser
   draws no frames while nothing moves; content rises in (the title, then the summary, then the rest), a
@@ -1017,9 +1018,10 @@ in the CSP instead of inline; islands in sandboxed iframes on their own hostname
     `body[data-md-color-scheme][data-md-color-primary]`; its search dialog is styled from `--color-*` rgb
     triplets; 1rem is 20px.
 - **Text selection on iOS Safari**, and tap-a-paragraph for Discuss, on a real phone.
-- **Rootless Docker** (the `Dockerfile` is written; not yet built, and its two base images still to be pinned
-  by digest): container-root writing the bind-mounted data folder as your user; a full build with
-  the read-only root filesystem and only `/tmp` writable; BuildKit building from a git URL at a commit.
+- (checked 2026-12-06, by deploying v0.1.0 on the Legion) **Rootless Docker:** BuildKit builds the image
+  from a git URL at a commit, both base images pinned by digest; container-root writes the bind-mounted data
+  folder (builds, backups, attached files) as your user; full builds run with the read-only root filesystem
+  and only `/tmp` writable.
 - **Fine-grained token** options at creation time (permission names, expiry choices, the expiry header).
 
 ## 15. Deployment
