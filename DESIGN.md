@@ -138,7 +138,8 @@ fresh `id`, plus the suggested sections. It refuses to overwrite a file or to wr
 ### 3.3 Publishing: `lantern publish [-m "…"] [--dry-run] [--takeover]`
 1. **Check the project** alone (fast errors stop here).
 2. **Refresh the scratch clone** (`~/.cache/lantern/lantern-notes`): lock it, then make it exactly
-   `origin/main`, cloning if missing. It's disposable, so any leftover state is simply thrown away. Refuse if
+   `origin/main`, cloning if missing. It's disposable, so any leftover state is simply thrown away, and so is
+   a clone whose git setup isn't what cloning made (§10.2): it is cloned again. Refuse if
    its `meta.yaml` is missing or unreadable, or its format is newer than this CLI knows ("upgrade lantern"),
    or the repo has no `main` branch yet (a new, empty repo: give it the first commit of §15.3).
 3. **Ownership:** `<name>/.lantern.json` must hold this `project_id`, or be absent. Otherwise refuse
@@ -720,6 +721,19 @@ the same way.
 - Read allowed: `~/.config/lantern/token`, deliberately outside the secret list, with the reason written
   next to the setting.
 - Network: `github.com` and `api.github.com` (both already allowed).
+- **So nothing written there runs as you.** Agents can write the scratch clone, and your own publish, run
+  outside the sandbox with the token, uses it next. So every git command Lantern runs on the notes repo is
+  given, above every config file: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, and only the notes
+  repo URL's own protocol (`protocol.allow=never`, then that one). Commands outside a clone run in a new
+  empty folder, so a repository planted above it isn't read. (A project's own repo is read as it is: it is
+  yours, not a folder agents write for you.) Before reusing the clone, `scratch` checks that it is what
+  cloning made: a real folder, not a link; a config holding only the settings `git clone` writes, with the
+  remote's URL and fetch refspec and the main branch's remote and merge; no hook but git's own `.sample`
+  files (clones are made with `--template=`, so new ones have none); and no `commondir` or `alternates`.
+  Anything else, and it is cloned again. A known limit: the check runs once, at the start of a publish. An
+  agent writing `.git/config` during the few seconds your own publish then runs (a `filter` driver, say)
+  could still make git run its program as you. Closing that needs agents to publish from a clone of their
+  own, one your publish never uses.
 
 ### 10.3 The site, and what contains an island
 - Tailnet only, through Caddy. No login: you're the only reader.
@@ -800,10 +814,12 @@ src/lantern/
   settings.py            this machine's settings.yaml (notes repo URL, site address); its config and cache folders
   auth.py                token from a given source (machine file, env, or the service's file); git
                          environment; redaction (also on the log handler)
-  git_repo.py            clone, fetch, reset, commit, push, with auth; takes a path and URL; exports a commit (§10.5)
+  git_repo.py            clone, fetch, reset, commit, push, with auth and no hook or other protocol (§10.2);
+                         checks a clone's own setup; takes a path and URL; exports a commit (§10.5)
                          and reads each file's last-change date; reads a project's own repo
                          (its commit, uncommitted and git-ignored files)
-  scratch.py             the scratch clone: path, lock, make clean (used by publish, improve, and cli for check)
+  scratch.py             the scratch clone: path, lock, make clean, clone again if its git setup changed (§10.2)
+                         (used by publish, improve, and cli for check)
   scaffold.py            init and new, with templates/
   publish.py             ownership, sync, commit, retry, unpublish; returns what it added, changed and removed
   improve.py             feedback and its report, reply, resolve, threads on removed notes (uses forge, scratch, space)

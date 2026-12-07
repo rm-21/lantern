@@ -1,13 +1,14 @@
 """The token: where it comes from, how git gets it, and keeping it out of messages (DESIGN.md §10.1).
 
 The token reaches git only through environment variables, as an ``extraHeader`` scoped to
-``https://github.com/``, so it is never in a command line, a URL, ``.git/config`` or a log.
+``https://github.com/``, so it is never in a command line, a URL, ``.git/config`` or a log. Other settings a
+caller gives git travel the same way.
 """
 
 import base64
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from lantern import settings
@@ -91,7 +92,7 @@ def store_token(token: str, file: Path) -> None:
         stream.write(f"{token}\n")
 
 
-def git_env(token: str | None, base: Mapping[str, str]) -> dict[str, str]:
+def git_env(token: str | None, base: Mapping[str, str], config: Sequence[tuple[str, str]] = ()) -> dict[str, str]:
     """The environment to run git in.
 
     Git never prompts and uses no stored credentials; with a token, it sends it to GitHub only. Git's
@@ -100,6 +101,7 @@ def git_env(token: str | None, base: Mapping[str, str]) -> dict[str, str]:
     Args:
         token: The token, or None to send none (a local repo, or a missing token).
         base: The environment to start from.
+        config: More git settings, as ``(key, value)``, given the same way: above every config file.
 
     Returns:
         A new environment.
@@ -108,6 +110,7 @@ def git_env(token: str | None, base: Mapping[str, str]) -> dict[str, str]:
     entries = [("credential.helper", "")]  # an empty value drops every configured helper
     if token is not None:
         entries.append((f"http.{GITHUB}.extraHeader", f"Authorization: Basic {_basic(token)}"))
+    entries.extend(config)
     first = int(env.get("GIT_CONFIG_COUNT", "0") or "0")
     for index, (key, value) in enumerate(entries, start=first):
         env[f"GIT_CONFIG_KEY_{index}"] = key

@@ -1,7 +1,9 @@
 """The scratch clone of the notes repo: a disposable copy, never a source (DESIGN.md §3.3).
 
 Publish locks it, then makes it exactly the remote's main branch; any state left behind by an
-earlier run is thrown away, by re-cloning when a reset isn't enough.
+earlier run is thrown away, by re-cloning when a reset isn't enough. Agents' sandboxes can write the
+clone, and the user's own publish uses it next, so a clone whose git setup isn't what cloning made (a
+planted hook or setting) is never used: it is made again.
 """
 
 import fcntl
@@ -64,7 +66,7 @@ def locked(folder: Path, wait: float = LOCK_WAIT_SECONDS) -> Generator[None]:
 
 
 def refresh(clone: Clone) -> None:
-    """Make the clone exactly the remote's main branch, cloning it if missing or broken.
+    """Make the clone exactly the remote's main branch, cloning it again if missing, broken or its git setup changed.
 
     Args:
         clone: The scratch clone; hold :func:`locked` around this and the work that follows.
@@ -76,7 +78,7 @@ def refresh(clone: Clone) -> None:
             ``meta.yaml`` is bad.
     """
     git_dir = clone.path / space.GIT_DIR
-    if git_dir.is_dir() and not any((git_dir / name).exists() for name in _LEFTOVERS):
+    if clone.setup_problem() is None and not any((git_dir / name).exists() for name in _LEFTOVERS):
         try:
             clone.reset_to_remote()
         except GitError:  # AuthError isn't one: a refused token is never fixed by cloning again
@@ -88,6 +90,8 @@ def refresh(clone: Clone) -> None:
 
 
 def _make_again(clone: Clone) -> None:
+    if clone.path.is_symlink():  # rmtree refuses a link, and the clone would then fail on the path being taken
+        clone.path.unlink()
     shutil.rmtree(clone.path, ignore_errors=True)
     try:
         clone.clone()

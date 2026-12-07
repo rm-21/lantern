@@ -1,4 +1,4 @@
-"""Git: the version check, and what a project's own repo has committed."""
+"""Git: the version check, the protocols a clone may use, and what a project's own repo has committed."""
 
 import stat
 from datetime import UTC, datetime
@@ -79,3 +79,45 @@ def test_a_projects_publishes_are_read_from_their_trailers(tmp_path: Path, remot
     assert (newest.commit, newest.committed_at, newest.source) == (commit, when, "f" * 40)
     assert all(publish.commit != commit for publish in clone.publishes("atlas"))
     assert clone.publishes("nobody") == []
+
+
+def test_git_reaches_the_remote_only_by_its_urls_own_protocol(tmp_path: Path, remote: Path) -> None:
+    https = clone_at(tmp_path / "https", "https://127.0.0.1:9/notes.git")  # nothing answers there
+    with pytest.raises(GitError) as raised:
+        https.remote_has_branch()
+    assert "not allowed" not in str(raised.value)  # https was tried
+    with pytest.raises(GitError, match="transport 'file' not allowed"):
+        https.git("ls-remote", "--", f"file://{remote}", outside=True)
+    assert clone_at(tmp_path / "local", str(remote)).remote_has_branch()  # a local path is reached as a file
+
+
+@pytest.mark.parametrize(
+    ("url", "protocol"),
+    [
+        ("https://github.com/owner/notes.git", "https"),
+        ("HTTPS://github.com/owner/notes.git", "https"),
+        ("ssh://git@github.com/owner/notes.git", "ssh"),
+        ("git+ssh://git@github.com/owner/notes.git", "ssh"),
+        ("SSH+GIT://git@github.com/owner/notes.git", "ssh"),
+        ("git@github.com:owner/notes.git", "ssh"),
+        ("git://example.com/notes.git", "git"),
+        ("file:///srv/notes.git", "file"),
+        ("/srv/notes.git", "file"),
+        ("./a:b/notes.git", "file"),
+    ],
+)
+def test_a_url_is_reached_by_its_own_protocol(url: str, protocol: str) -> None:
+    assert git_repo._protocol(url) == protocol
+
+
+def test_every_setting_cloning_may_write_passes_the_setup_check(tmp_path: Path, remote: Path) -> None:
+    clone = clone_at(tmp_path / "scratch", str(remote))
+    clone.clone()
+    with (clone.path / ".git/config").open("a") as config:
+        config.write(
+            "[core]\n\tignorecase = false\n\tprecomposeunicode = false\n\tsymlinks = true\n"
+            "[extensions]\n\tobjectformat = sha1\n\trefstorage = files\n"
+        )
+    listed = git(clone.path, "config", "--file", ".git/config", "--name-only", "--list").split()
+    assert {key.lower() for key in git_repo._CLONE_CONFIG} <= set(listed)
+    assert clone.setup_problem() is None

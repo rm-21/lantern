@@ -56,6 +56,12 @@ def test_git_gets_the_token_for_github_only_and_never_prompts() -> None:
     assert "GIT_CONFIG_KEY_2" not in auth.git_env(None, {})
 
 
+def test_git_gets_the_settings_asked_for_after_the_token() -> None:
+    env = auth.git_env(TOKEN, {"GIT_CONFIG_COUNT": "1"}, [("core.hooksPath", "/dev/null")])
+    assert env["GIT_CONFIG_COUNT"] == "4"
+    assert (env["GIT_CONFIG_KEY_3"], env["GIT_CONFIG_VALUE_3"]) == ("core.hooksPath", "/dev/null")
+
+
 def test_redact_removes_both_forms() -> None:
     assert auth.redact(f"a {TOKEN} b {BASIC}", TOKEN) == "a <token> b <token>"
     assert auth.redact("nothing", None) == "nothing"

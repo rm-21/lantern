@@ -3,14 +3,19 @@
 :class:`Clone` clones, fetches, resets, commits and pushes the notes repo; for the site build it exports
 a commit and reads when each file last changed, and it lists a project's publishes. Every command
 it runs gets the environment :func:`lantern.auth.git_env` makes, and every message it raises has
-the token removed. The functions at the end only read a project's repo, with no token.
+the token removed. The clone's folder may be written by others (agents' sandboxes can write the
+scratch clone's): hooks, fsmonitor and every protocol but the URL's are turned off above every
+config file, commands outside a clone run where git finds no repository, and
+:meth:`Clone.setup_problem` finds a clone whose own setup isn't what cloning made. The functions at
+the end only read a project's own repo, with no token.
 """
 
 import dataclasses
 import re
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -22,7 +27,7 @@ GIT_LIMIT_SECONDS = 10 * 60.0
 BRANCH = "main"
 REMOTE = "origin"
 MIN_GIT = (2, 31)
-"""The first git that reads ``GIT_CONFIG_COUNT``, which carries the token."""
+"""The first git that reads ``GIT_CONFIG_COUNT``, which carries the token and the settings that keep git safe."""
 _MIN_TEXT = ".".join(map(str, MIN_GIT))
 _CANT_SEE_REPO = "Write access to repository not granted"
 """GitHub's words, even on a fetch, when a fine-grained token isn't granted the repo at all."""
@@ -43,6 +48,33 @@ _PLAIN_CHECKOUT = "* -text -eol -crlf -ident -filter -working-tree-encoding\n"
 """Attributes that override the commit's own ``.gitattributes``, so an export writes the bytes committed."""
 _COMMIT_MARK = "\x01"
 """Starts each commit's line in :meth:`Clone.file_dates`'s log, which no real file name holds."""
+
+_SAFE_CONFIG = (
+    ("core.hooksPath", "/dev/null"),  # no hook runs: --no-verify skips only the commit's own
+    ("core.fsmonitor", "false"),  # a command git would run on checkout, add and diff
+    ("protocol.allow", "never"),  # every protocol, until the URL's own is allowed
+)
+"""Settings every git command gets, above every config file, so a planted one can't make it run a program."""
+_CLONE_CONFIG = frozenset(
+    {
+        "core.repositoryformatversion",
+        "core.filemode",
+        "core.bare",
+        "core.logallrefupdates",
+        "core.ignorecase",
+        "core.precomposeunicode",
+        "core.symlinks",
+        "extensions.objectformat",
+        "extensions.refstorage",
+    }
+)
+"""The settings ``git clone`` writes in a clone's own config that never name a program or another place."""
+_REDIRECTS = ("commondir", "objects/info/alternates")
+"""Files in ``.git`` that send git to another repository's config or objects; cloning makes neither."""
+_SSH_SCHEMES = frozenset({"ssh", "git+ssh", "ssh+git"})
+"""URL schemes git reaches by its ``ssh`` protocol."""
+_SCP_LIKE = re.compile(r"[^/:]+:")
+"""The start of an SSH address written as ``host:path``."""
 
 _KIND_OF_STATUS = {"A": "added", "M": "changed", "D": "removed"}
 """The :class:`Changes` field for each status letter ``git diff --name-status`` prints; any other is a change."""
@@ -84,8 +116,24 @@ class Changes:
         return any(paths for _, paths in self.by_kind())
 
 
+def _protocol(url: str) -> str:
+    """The git protocol a URL is reached by: its scheme, ``ssh`` for ``host:path``, else ``file`` (a local path)."""
+    scheme, sep, _ = url.partition("://")
+    if sep:
+        scheme = scheme.lower()
+        return "ssh" if scheme in _SSH_SCHEMES else scheme
+    return "ssh" if _SCP_LIKE.match(url) else "file"
+
+
+@contextmanager
+def _nowhere() -> Generator[tuple[Path, dict[str, str]]]:
+    """A new empty folder, and the environment that stops git looking above it for a repository."""
+    with tempfile.TemporaryDirectory() as folder:
+        yield Path(folder), {"GIT_CEILING_DIRECTORIES": str(Path(folder).parent)}
+
+
 def check_git_version() -> None:
-    """Refuse a git too old to take the token from the environment.
+    """Refuse a git too old to take the token and the safety settings from the environment.
 
     Raises:
         GitError: When git is missing or older than :data:`MIN_GIT`.
@@ -124,12 +172,12 @@ class Clone:
         self.path = path.absolute()  # git runs in other folders, where a relative path means something else
         self.url = url
         self._token = token
-        self._env = auth.git_env(token, base_env)
+        self._env = auth.git_env(token, base_env, (*_SAFE_CONFIG, (f"protocol.{_protocol(url)}.allow", "always")))
 
     def git(
         self,
         *args: str,
-        cwd: Path | None = None,
+        outside: bool = False,
         input_text: str | None = None,
         extra_env: Mapping[str, str] | None = None,
     ) -> str:
@@ -137,7 +185,7 @@ class Clone:
 
         Args:
             *args: The command and its arguments, after ``git``.
-            cwd: Where to run it; the clone by default.
+            outside: Run it in a new empty folder, where git finds no repository, rather than in the clone.
             input_text: What to send on standard input.
             extra_env: Variables to add to the environment for this command.
 
@@ -149,16 +197,17 @@ class Clone:
             GitError: Any other failure, or the command ran over ``GIT_LIMIT_SECONDS``.
         """
         try:
-            result = subprocess.run(  # noqa: S603 - fixed git commands; no shell
-                ["git", *args],  # noqa: S607 - git from PATH, as the user runs it
-                cwd=cwd or self.path,
-                env={**self._env, **(extra_env or {})},
-                input=input_text,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=GIT_LIMIT_SECONDS,
-            )
+            with _nowhere() if outside else nullcontext((self.path, {})) as (cwd, place_env):
+                result = subprocess.run(  # noqa: S603 - fixed git commands; no shell
+                    ["git", *args],  # noqa: S607 - git from PATH, as the user runs it
+                    cwd=cwd,
+                    env={**self._env, **place_env, **(extra_env or {})},
+                    input=input_text,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=GIT_LIMIT_SECONDS,
+                )
         except subprocess.TimeoutExpired:
             raise GitError(f"git {_command(args)} took over {GIT_LIMIT_SECONDS:.0f} s and was stopped") from None
         if result.returncode == 0:
@@ -172,11 +221,60 @@ class Clone:
     def clone(self) -> None:
         """Clone the repo's main branch into the folder, which must not exist."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.git("clone", "--quiet", "--branch", BRANCH, "--", self.url, str(self.path), cwd=self.path.parent)
+        self.git(
+            "clone",
+            "--quiet",
+            "--template=",
+            "--origin",
+            REMOTE,
+            "--branch",
+            BRANCH,
+            "--",
+            self.url,
+            str(self.path),
+            outside=True,
+        )
 
     def remote_has_branch(self) -> bool:
         """Whether the remote has a main branch: a new, empty repo has none."""
-        return bool(self.git("ls-remote", "--", self.url, f"refs/heads/{BRANCH}", cwd=self.path.parent).strip())
+        return bool(self.git("ls-remote", "--", self.url, f"refs/heads/{BRANCH}", outside=True).strip())
+
+    def setup_problem(self) -> str | None:
+        """What in the clone's own git setup isn't what cloning made, so it can't be trusted; None when nothing.
+
+        Its config may hold only the settings cloning writes, with this remote and branch; ``.git`` may hold
+        no hook but git's own ``.sample`` files, and no pointer to another repository. A symbolic link in
+        place of the clone's folder, ``.git`` or its config is refused too.
+        """
+        git_dir = self.path / space.GIT_DIR
+        config = git_dir / "config"
+        if self.path.is_symlink():
+            return f"{self.path} is a link, not the folder cloning made"
+        if git_dir.is_symlink() or not git_dir.is_dir() or config.is_symlink() or not config.is_file():
+            return f"{git_dir} isn't the folder cloning made"
+        for name in _REDIRECTS:
+            if (git_dir / name).exists() or (git_dir / name).is_symlink():
+                return f"{git_dir / name} points git at another repository"
+        hooks = git_dir / "hooks"
+        if hooks.is_symlink() or (
+            hooks.is_dir() and any(not hook.name.endswith(".sample") for hook in hooks.iterdir())
+        ):
+            return f"{hooks} holds a hook"
+        try:
+            listed = self.git("config", "--file", str(config), "--no-includes", "--list", "-z", outside=True)
+        except GitError:
+            return f"{config} can't be read"
+        expected = {
+            f"remote.{REMOTE}.url": self.url,
+            f"remote.{REMOTE}.fetch": f"+refs/heads/*:refs/remotes/{REMOTE}/*",
+            f"branch.{BRANCH}.remote": REMOTE,
+            f"branch.{BRANCH}.merge": f"refs/heads/{BRANCH}",
+        }
+        for entry in filter(None, listed.split("\0")):
+            key, _, value = entry.partition("\n")
+            if key not in _CLONE_CONFIG and expected.get(key) != value:
+                return f"{config} sets {key}, which cloning doesn't"
+        return None
 
     def fetch(self) -> str:
         """Fetch the remote, from the clone's URL.
