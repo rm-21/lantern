@@ -79,8 +79,12 @@ body[data-md-color-scheme="slate"][data-md-color-primary] {
   color: var(--lt-text);
 }
 
-/* A note's Share link (lantern.js), at the top right of the page. */
+/* A note's Share link (share.js), at the top right of the page. It is raised over the title: the blocks'
+   rise animation (later in this file) keeps each one on a layer of its own, and the title's layer,
+   later in the page, would otherwise paint over the float and take its clicks. */
 .md-typeset a.lt-share {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   float: right;

@@ -1,6 +1,6 @@
 [project]
 name = "lantern"
-version = "0.1.11"
+version = "0.1.12"
 description = "A reading space for learning notes: publish Markdown notes, read them on one site, discuss any passage"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -30,6 +30,7 @@ dev = [
     "axe-playwright-python>=0.1.10",
     "playwright>=1.65.3",
     "pytest>=9.2",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.5",
     "ty==0.0.104",
 ]

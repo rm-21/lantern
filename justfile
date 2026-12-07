@@ -25,10 +25,10 @@ lint:
     uv run ruff check
     uv run ty check
 
-[doc('Run tests, e.g. just test -k checker')]
+[doc('Run tests, in parallel on up to 16 cores, e.g. just test -k checker')]
 [positional-arguments]
 test *args:
-    uv run pytest "$@"
+    uv run pytest -n auto --maxprocesses=16 "$@"
 
 [doc('Everything that must pass before work is merged: lint, then tests')]
 ci: lint test
