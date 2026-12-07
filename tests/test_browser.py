@@ -643,6 +643,7 @@ def first_line_middle(element: Locator) -> float:
 def card_box(page: Page) -> FloatRect:
     card = page.locator(".lt-card")
     expect(card).to_have_css("opacity", "1")
+    settled(page)  # risen, and moved to where it goes
     box = card.bounding_box()
     assert box is not None
     return box
@@ -1220,7 +1221,7 @@ def test_a_page_rises_in_title_first_then_its_summary_then_the_rest(site: Site, 
 
 def test_every_block_sits_the_same_close_distance_under_its_heading(site: Site, browser: Browser) -> None:
     page, _ = open_page(browser, f"{site.base}{GALLERY_URL}")
-    page.wait_for_timeout(500)  # the page has risen in
+    settled(page)  # the page has risen in
     gaps = """() => Object.fromEntries([...document.querySelectorAll('.md-content :is(h2, h3)')].map(heading => {
       const next = heading.nextElementSibling;
       const gap = next.getBoundingClientRect().top - heading.getBoundingClientRect().bottom;
@@ -1238,7 +1239,7 @@ def test_a_linked_heading_glows_and_doesnt_fade_in_again_once_another_is(
     site: Site, browser: Browser, url: str, first: str, then: str
 ) -> None:
     page, _ = open_page(browser, f"{site.base}{url}")
-    page.wait_for_timeout(500)  # the page has risen in
+    settled(page)  # the page has risen in
     fades = """async ([first, then]) => {
       location.hash = '#' + first;
       await new Promise(done => setTimeout(done, 300));
